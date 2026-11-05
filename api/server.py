@@ -178,7 +178,7 @@ async def health(request: Request) -> dict[str, Any]:
         "status": "ok" if (engine and engine._running) else "degraded",
         "service": "omnicee-python-backend",
         "engine": engine.status() if engine else {"running": False, "reason": "DISABLE_ENGINE=1"},
-        "mongo": db.health() if db else {"ok": None, "enabled": False},
+        "mongo": await asyncio.to_thread(db.health) if db else {"ok": None, "enabled": False},
         "feeds": feed_health["feeds"],
         "summary": feed_health["summary"],
         "uptime": round((int(time.time() * 1000) - _BOOT_MS) / 1000),
@@ -191,7 +191,7 @@ async def health(request: Request) -> dict[str, Any]:
 @router.get("/signals")
 async def signals(request: Request, symbol: str | None = None, limit: int = 100) -> dict[str, Any]:
     db = _db(request)
-    rows = db.get_signals(symbol, limit) if db else []
+    rows = await asyncio.to_thread(db.get_signals, symbol, limit) if db else []
     return {"ok": True, "signals": rows, "count": len(rows),
             "note": None if rows else "no signals yet — gates may be holding"}
 
@@ -213,14 +213,14 @@ async def status(request: Request) -> dict[str, Any]:
 @router.get("/learning")
 async def learning(request: Request) -> dict[str, Any]:
     db = _db(request)
-    profiles = db.get_learning_profiles() if db else []
+    profiles = await asyncio.to_thread(db.get_learning_profiles) if db else []
     return {"ok": True, "profiles": profiles, "count": len(profiles)}
 
 
 @router.get("/equity-curve")
 async def equity_curve(request: Request) -> dict[str, Any]:
     db = _db(request)
-    curve = db.get_equity_curve() if db else []
+    curve = await asyncio.to_thread(db.get_equity_curve) if db else []
     return {"ok": True, "curve": curve, "count": len(curve)}
 
 
@@ -336,7 +336,9 @@ async def auth_email_request(request: Request, body: dict[str, Any]) -> dict[str
     if auth is None:
         raise HTTPException(503, "auth not configured")
     cfg = _cfg(request)
-    out = auth.request_otp(str(body.get("email", "")), request.client.host if request.client else "unknown")
+    out = await asyncio.to_thread(  # Brevo HTTP call: up to 10s, must not stall the loop
+        auth.request_otp, str(body.get("email", "")),
+        request.client.host if request.client else "unknown")
     if out.get("status"):
         raise HTTPException(out.pop("status"), out.get("error", "rate limited"))
     if out.get("devCode") and cfg.NODE_ENV == "production" and not cfg.ALLOW_DEV_OTP:
@@ -349,7 +351,7 @@ async def auth_email_verify(request: Request, body: dict[str, Any]) -> dict[str,
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         raise HTTPException(503, "auth not configured")
-    out = auth.verify_otp(str(body.get("email", "")), str(body.get("code", "")))
+    out = await asyncio.to_thread(auth.verify_otp, str(body.get("email", "")), str(body.get("code", "")))
     if out.get("status"):
         raise HTTPException(out.pop("status"), out.get("error", "verification failed"))
     return out
@@ -359,7 +361,7 @@ async def auth_email_verify(request: Request, body: dict[str, Any]) -> dict[str,
 async def auth_email_logout(request: Request, body: dict[str, Any]) -> dict[str, Any]:
     auth = getattr(request.app.state, "auth", None)
     if auth:
-        auth.logout(body.get("token"))
+        await asyncio.to_thread(auth.logout, body.get("token"))
     return {"ok": True}
 
 
@@ -368,7 +370,7 @@ async def auth_me(request: Request, token: str | None = None) -> dict[str, Any]:
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         return {"ok": False, "email": None}
-    email = auth.session_email(token)
+    email = await asyncio.to_thread(auth.session_email, token)
     return {"ok": bool(email), "email": email}
 
 
@@ -406,7 +408,7 @@ async def watchlist(request: Request) -> dict[str, Any]:
 async def journal(request: Request, limit: int = 500) -> dict[str, Any]:
     """Aggregate trading-journal stats from recorded outcomes (real only)."""
     db = _db(request)
-    rows = db.get_outcomes(limit) if db else []
+    rows = await asyncio.to_thread(db.get_outcomes, limit) if db else []
     wins = sum(1 for r in rows if r.get("outcome") == "WIN")
     losses = sum(1 for r in rows if r.get("outcome") == "LOSS")
     breaks = sum(1 for r in rows if r.get("outcome") == "BE")
@@ -453,7 +455,7 @@ async def engine_status(request: Request) -> dict[str, Any]:
 @router.get("/stats")
 async def stats(request: Request) -> dict[str, Any]:
     db = _db(request)
-    counts = db.get_stats() if db else {}
+    counts = await asyncio.to_thread(db.get_stats) if db else {}
     engine = _engine(request)
     acct = engine.account_state if engine else None
     return {"ok": True, "stats": counts, "db": counts,
@@ -467,7 +469,7 @@ async def stats(request: Request) -> dict[str, Any]:
 @router.get("/outcomes")
 async def outcomes(request: Request, limit: int = 200) -> dict[str, Any]:
     db = _db(request)
-    rows = db.get_outcomes(limit) if db else []
+    rows = await asyncio.to_thread(db.get_outcomes, limit) if db else []
     return {"ok": True, "outcomes": rows, "count": len(rows)}
 
 
@@ -480,7 +482,7 @@ async def record_outcome(request: Request, body: dict[str, Any]) -> dict[str, An
         raise HTTPException(422, "signalId and outcome (WIN|LOSS|BE) required")
     if db is None:
         raise HTTPException(503, "persistence disabled")
-    doc = db.save_outcome({"signalId": signal_id, "outcome": outcome})
+    doc = await asyncio.to_thread(db.save_outcome, {"signalId": signal_id, "outcome": outcome})
     return {"ok": doc is not None, "outcome": doc}
 
 
@@ -497,7 +499,7 @@ async def telegram_user(request: Request) -> dict[str, Any]:
     if not auth.telegram_allowed(tg.get("id", "")):
         raise HTTPException(403, "user not allowlisted")
     if db := _db(request):
-        db.upsert_telegram_user(tg)
+        await asyncio.to_thread(db.upsert_telegram_user, tg)
     return {"ok": True, "user": tg}
 
 
@@ -541,7 +543,7 @@ async def ea_signals(request: Request, secret: str | None = None) -> dict[str, A
     """Latest executable signals for the MT5 EA poller."""
     _require_ea_secret(request, secret)
     db = _db(request)
-    rows = db.get_signals(limit=20) if db else []
+    rows = await asyncio.to_thread(db.get_signals, limit=20) if db else []
     now = time.time() * 1000
     # Only calibrated-confidence signals are executable: CANDIDATE means
     # confidence was never earned, and the EA must not trade on it.
@@ -627,7 +629,7 @@ async def on_get_history(sid: str, data: Any = None) -> None:
     db = getattr(state, "db", None)
     fm = getattr(state, "feed_manager", None)
     try:
-        signals = db.get_signals(limit=limit) if db else []
+        signals = await asyncio.to_thread(db.get_signals, limit=limit) if db else []
     except Exception:
         log.exception("get_history signals query failed")
         signals = []

@@ -134,6 +134,9 @@ uncalibrated number is sizing off noise.
 
 ## Where the work is up to
 
+> **Current status, open findings and next steps live in
+> [`docs/BLUEPRINT_STATUS.md`](docs/BLUEPRINT_STATUS.md). Read it second.**
+
 The Node-to-Python migration is **complete and tested** (37 pytest green).
 The frontend (`webapp-react/`) is contract-compatible — same REST paths, same
 Socket.IO path/events.

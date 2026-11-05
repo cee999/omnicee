@@ -1,0 +1,85 @@
+# OMNICee — blueprint status & handoff
+
+Living tracker for the production-hardening blueprint (the `omnicee-skill`
+phases: reconnaissance → foundation → backend → frontend → testing → hardening).
+**Update this file in the same commit as the work.** A new session should read
+`AGENTS.md` (rules + layout), then this file (what is done, what is next).
+
+Verify the baseline before changing anything:
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check . && python -m pytest -q            # 106 tests at last update
+npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
+```
+CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
+lives at `docs/ci.yml.example`. Activate with
+`mkdir -p .github/workflows && git mv docs/ci.yml.example .github/workflows/ci.yml`
+(push with a token that has `workflow` scope, or add it via the GitHub web UI).
+
+## Done
+
+| Commit | What | Why it mattered |
+|---|---|---|
+| 7a4c87b | Restored `api/app.py`, `api/server.py` from a6b520d | 6d7c8f1 imported non-existent classes and deleted the `asgi` object → **every deploy since failed to boot**; Render kept serving a stale build |
+| 013c14d | Dashboard auth policy mounted as middleware | Policy was ported from Node but never mounted → **every `/api` route open**, incl. `POST /api/outcomes` and `/api/alerts/test` |
+| 013c14d | `GET /api/system-status` + rewritten `orchestrator/diagnostics.py` | Real engine / feed / DB / resource verdict; unknown = `null`, circuit breaker uses real `CLOSED/WARNING/HALF/OPEN` states |
+| 013c14d | Startup validator in background, shares the app's DB | Reports config problems without blocking boot or opening a 2nd Mongo pool |
+| d995f99 | Frontend repair + System-tab health panel | 6d7c8f1 left Python docstrings in `.js/.jsx` and a Socket.IO-incompatible client |
+| (this) | 15 blocking DB/Brevo calls moved off the event loop | Single loop hosts feeds + engine + sockets; one slow login froze live prices for up to 10 s |
+| (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
+
+## Auth policy (what is open vs. gated)
+
+`services/auth.py::AuthService.requires_credentials`, enforced in `api/app.py::dashboard_auth`.
+Fails closed. Open: static dashboard, `/health`, `/docs`, `/v1/*` (own secret),
+`/api/auth/*` (login), `/api/ea/*` (EA secret), `/api/telegram-user` (signed
+initData), and GETs in `PUBLIC_GET_PATHS` while `PUBLIC_DASHBOARD_READ=true`.
+Everything else needs `x-app-token`, an email-session Bearer/`x-session-token`,
+or valid Telegram `x-telegram-init-data`. **Adding a route? Decide on purpose:**
+a read the dashboard needs anonymously goes in `PUBLIC_GET_PATHS`; anything
+else is protected by default. Sessions are cached 60 s (logout evicts at once).
+
+## Open findings (not fixed — in priority order)
+
+1. **Rate limiting absent.** `API_RATE_LIMIT_PER_MIN` is configured and never
+   enforced. Do NOT just enable 120/min per IP: the dashboard polls ~20
+   endpoints per refresh and would lock itself out. Measure real poll rate
+   first, exempt `/health`, key on session/IP behind Render's proxy
+   (`x-forwarded-for`).
+2. **Production config crash → silent 502.** `config.py::_production_requirements`
+   raises before uvicorn binds `$PORT` if `EA_SECRET` or `MONGODB_URI` is unset.
+   Fail-fast is defensible (Render keeps the old deploy), but the symptom is
+   opaque. *Owner decision:* keep, or boot degraded and show it on
+   `/api/system-status` (EA routes already 503 without the secret; Mongo-less
+   means no login).
+3. **Dead `/v1/analyze`, `/v1/calibration/fit`, `/v1/agents` + `BRAIN_SHARED_SECRET`**
+   (leftover from the Node/Python split). Safe to delete together with their
+   tests in `tests/test_api.py`. *Owner decision pending.*
+4. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
+   check). It streams the same data as public GETs, so it is consistent today,
+   but must be gated if `PUBLIC_DASHBOARD_READ` is ever turned off.
+5. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
+   `render.yaml` does not set it — keep it that way; rely on sessions.
+6. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
+   Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
+   contract; generate frontend types from it (§28).
+7. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+   `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
+   lines. Split incrementally behind tests; do not rewrite.
+8. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+   tests (feed stops, Mongo down mid-request, malformed AI output).
+9. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+   uses the default thread pool; revisit (`motor`/`pymongo` async) only if
+   profiling shows pool pressure.
+
+## Rules learned the hard way (in addition to AGENTS.md)
+
+- Never trust a "passing" run you didn't observe: boot the real server
+  (`uvicorn api.app:asgi`) and curl it. That is how the false
+  "circuit breaker CLOSED" warning was caught.
+- Mutation-check new tests (break the code, watch the test fail).
+- Several agents push to `main`: `git fetch` and look at `HEAD..origin/main`
+  before pushing; never force-push.
+- Never paste a GitHub PAT into chat; use a short-lived fine-grained token and
+  revoke it afterwards.

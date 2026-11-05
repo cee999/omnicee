@@ -47,6 +47,7 @@ def _telegram_init_data(user_id: int = 42, age_s: int = 0, token: str = BOT_TOKE
     ("POST", "/api/auth/email/request", False),
     ("POST", "/api/auth/email/verify", False),
     ("GET", "/api/ea/signals", False),        # EA secret checked in the route
+    ("GET", "/api/telegram-user", False),     # validates signed initData itself
     ("POST", "/api/outcomes", True),          # mutation of learning data
     ("POST", "/api/alerts/test", True),       # fires real alerts
     ("GET", "/api/journal", True),            # not on the public list

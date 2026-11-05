@@ -48,7 +48,10 @@ PUBLIC_GET_PATHS = {
 #   /api/auth/*  — request/verify/logout/me for the email-OTP login itself
 #   /api/ea/*    — MT5 Expert Advisor bridge, every route checks EA_SECRET
 AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/")
-AUTH_EXEMPT_PATHS = frozenset({"/api/socket-health"})
+AUTH_EXEMPT_PATHS = frozenset({
+    "/api/socket-health",
+    "/api/telegram-user",  # validates Telegram's signed initData itself
+})
 # A verified session is remembered this long so a dashboard polling ~20
 # endpoints does not turn into ~20 Mongo reads per refresh. This is also the
 # worst-case delay before a logout/revocation takes effect.
