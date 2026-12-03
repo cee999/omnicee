@@ -84,8 +84,9 @@ class StartupValidator:
         missing = [name for name, value in optional_keys.items() if not value]
         if missing:
             self.warnings.append(f"Optional feeds without API keys: {', '.join(missing)}")
-        if self.settings.is_production and not self.settings.TELEGRAM_BOT_TOKEN:
-            self.warnings.append("Telegram alerts are disabled")
+        if self.settings.is_production and not (
+                self.settings.WEB_PUSH_PUBLIC_KEY and self.settings.WEB_PUSH_PRIVATE_KEY):
+            self.warnings.append("Web push alerts are disabled (WEB_PUSH_* keys not set)")
         self.checks_run["feed_config"] = True
         return True
 

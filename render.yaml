@@ -10,21 +10,19 @@
 envVarGroups:
   - name: omnicee-shared
     envVars:
-      # ── Telegram ──────────────────────────────────────────
-      - key: TELEGRAM_BOT_TOKEN
+      # ── Web push alerts (generate VAPID keys: npx web-push generate-vapid-keys) ──
+      - key: WEB_PUSH_PUBLIC_KEY
         sync: false
-      - key: TELEGRAM_CHAT_IDS
+      - key: WEB_PUSH_PRIVATE_KEY
         sync: false
-      - key: TELEGRAM_ALLOWED_USER_IDS
-        sync: false
-      - key: GRADE_A_CHANNEL_ID
+      - key: WEB_PUSH_SUBJECT
         sync: false
 
       # ── Dashboard auth ─────────────────────────────────────
       - key: APP_ACCESS_TOKEN
         sync: false
       - key: PUBLIC_DASHBOARD_READ
-        value: "true"
+        value: "false"
 
       # ── EA (MT5 Expert Advisor) auth ────────────────────────
       - key: EA_SECRET

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, Component } from 'react';
+import { enablePushAlerts } from './lib/push';
 import {
   LayoutDashboard, Radio, Globe2, Activity, Flame,
   ScrollText, ChevronRight, ChevronDown, ChevronLeft,
@@ -1154,9 +1155,8 @@ function StatCard({ label, value, delta, icon: Icon, accent = 'var(--emerald)' }
 
 /* ── Live-data seam ─────────────────────────────────────────────────────
    Point API_BASE at a deployed OMNICEE backend (e.g. your Render URL) and
-   APP_TOKEN at its APP_ACCESS_TOKEN to pull real data — CORS_ORIGIN
-   defaults to '*' server-side (api/server.js), so a same-origin blank
-   API_BASE or a cross-origin absolute URL both work. Left as-is, requests
+   users sign in with email OTP; the session token authenticates REST and
+   Socket.IO. No static token is shipped in the browser bundle. Left as-is, requests
    go nowhere, the one-time /health probe below fails, and the UI falls
    back to a clearly-labeled on-screen simulation instead of a blank page.
    This uses plain fetch()/polling rather than socket.io-client so the
@@ -1165,19 +1165,7 @@ function StatCard({ label, value, delta, icon: Icon, accent = 'var(--emerald)' }
    in the companion project adds true real-time push via socket.io-client
    on top of this once you're running it for real. */
 const API_BASE = (import.meta.env.VITE_API_BASE || '').replace(/\/$/, '');
-const APP_TOKEN = (import.meta.env.VITE_APP_TOKEN || '').trim();
 
-// FIX: api/telegram-auth.js's telegramAuthMiddleware checks for an
-// `x-telegram-init-data` header (or `initData` on sockets) and, in
-// production, 401s every /api/* route without it or a valid x-app-token —
-// but nothing in this file ever read window.Telegram.WebApp.initData or
-// sent it anywhere. Opened for real as a Telegram Mini App (this project's
-// actual primary frontend — see README), every authenticated call would
-// have silently 401'd forever, "live" mode notwithstanding. Safe to call
-// outside Telegram too: window.Telegram is simply undefined there.
-function getTelegramInitData() {
-  try { return window.Telegram?.WebApp?.initData || ''; } catch (_) { return ''; }
-}
 
 const SESSION_KEY = 'omnicee_session_v1';
 const OMNI_CACHE_KEY = 'omnicee_desk_cache_v1';
@@ -1220,9 +1208,6 @@ function setSession(s) {
 
 function authHeaders() {
   const h = { 'Content-Type': 'application/json' };
-  if (APP_TOKEN) h['x-app-token'] = APP_TOKEN;
-  const initData = getTelegramInitData();
-  if (initData) h['x-telegram-init-data'] = initData;
   const session = getSession();
   if (session?.token) {
     h['Authorization'] = `Bearer ${session.token}`;
@@ -1686,34 +1671,17 @@ function useLiveFeed() {
     return () => clearTimeout(tmr);
   }, [signalToast]);
 
-  /* Telegram Mini App shell init — ran unconditionally in the retired
-     webapp/index.html (see its final <script> block) but had no equivalent
-     here. tg.ready()/tg.expand() are no-ops (window.Telegram undefined)
-     when this loads in a plain browser, so this is safe outside Telegram
-     too. PWA service-worker registration moved to main.jsx's
-     registerServiceWorker() — it needs to run once at boot regardless of
-     App's mount/remount cycles, and owns real update-detection (see that
-     file's header comment) that a bare .register() call here didn't have. */
+  /* Web-push alerts. PWA service-worker registration lives in main.jsx's
+     registerServiceWorker(); this asks for notification permission and, once
+     granted, registers this browser for signal alerts (see lib/push.js). */
   useEffect(() => {
-    try {
-      const tg = window.Telegram && window.Telegram.WebApp;
-      if (tg) {
-        try { tg.ready(); } catch (_) {}
-        try { tg.expand(); } catch (_) {}
-        try { tg.disableVerticalSwipes?.(); } catch (_) {}
-        try {
-          // Prefer full viewport height inside Telegram Mini App
-          if (typeof tg.requestFullscreen === 'function') tg.requestFullscreen();
-        } catch (_) {}
-        try {
-          document.documentElement.style.setProperty('--tg-viewport-stable-height', `${tg.viewportStableHeight || window.innerHeight}px`);
-        } catch (_) {}
-      }
-      if (tg) { tg.ready(); tg.expand(); }
-    } catch (_) { /* not inside Telegram, or SDK not loaded yet — fine */ }
     if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
       // Ask early so phone/desktop alerts work when first signal fires
-      setTimeout(() => { try { Notification.requestPermission(); } catch (_) {} }, 1200);
+      setTimeout(() => {
+        try { Notification.requestPermission().then((r) => { if (r === 'granted') enablePushAlerts(authHeaders); }); } catch (_) {}
+      }, 1200);
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      enablePushAlerts(authHeaders);
     }
   }, []);
 
@@ -1899,8 +1867,6 @@ function useLiveFeed() {
       socket = io(API_BASE || undefined, {
         path: '/socket.io',
         auth: {
-          appToken: APP_TOKEN || undefined,
-          initData: getTelegramInitData() || undefined,
           sessionToken: session?.token || undefined,
         },
         // Prefer websocket; polling is fallback (Render / proxies)
@@ -3322,8 +3288,7 @@ function NewsTab({ news, mode }) {
   const openExternal = (url) => {
     if (!url) return;
     try {
-      if (window.Telegram?.WebApp?.openLink) window.Telegram.WebApp.openLink(url);
-      else window.open(url, '_blank', 'noopener,noreferrer');
+      window.open(url, '_blank', 'noopener,noreferrer');
     } catch (_) {
       try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (__) {}
     }

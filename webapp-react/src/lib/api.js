@@ -1,16 +1,14 @@
 import { io } from 'socket.io-client';
 
-const APP_TOKEN = import.meta.env.VITE_APP_TOKEN || '';
-
-// FIX: same gap as App.jsx's omniFetch — telegramAuthMiddleware checks for x-telegram-init-data (REST) / auth.initData (socket), but this module never read window.Telegram.WebApp.initData.
-function getTelegramInitData() {
-  try { return window.Telegram?.WebApp?.initData || ''; } catch (_) { return ''; }
-}
+const SESSION_KEY = 'omnicee_session_v1'; // same key App.jsx stores the login session under
 
 function authHeaders() {
-  const h = APP_TOKEN ? { 'x-app-token': APP_TOKEN } : {};
-  const initData = getTelegramInitData();
-  if (initData) h['x-telegram-init-data'] = initData;
+  const h = {};
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    const token = raw ? JSON.parse(raw)?.token : null;
+    if (token) { h.Authorization = `Bearer ${token}`; h['x-session-token'] = token; }
+  } catch (_) { /* no session */ }
   return h;
 }
 
@@ -53,7 +51,7 @@ export const OmniceeAPI = {
 export function connectOmniceeSocket(handlers = {}) {
   const socket = io('/', {
     path: '/socket.io',
-    auth: { appToken: APP_TOKEN || undefined, initData: getTelegramInitData() || undefined },
+    auth: { sessionToken: authHeaders()['x-session-token'] || undefined },
     transports: ['websocket', 'polling'],
   });
 

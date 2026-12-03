@@ -5,22 +5,19 @@ Three mechanisms:
   2. Email OTP sessions — Brevo delivery, peppered SHA-256 code hashes,
      Mongo-backed sessions (30 days). The single web login path; no
      second factor layered on top.
-  3. Telegram Mini App initData — HMAC-SHA256 per Telegram's spec, 24h window.
 
 The dashboard-read policy is ported verbatim from `dashboardReadAuth`:
-public GET list first, then app token, then email session, then telegram.
+public GET list first, then app token, then email session.
 """
 
 from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import re
 import secrets
 import time
-import urllib.parse
 from collections.abc import Mapping
 from typing import Any
 
@@ -50,7 +47,6 @@ PUBLIC_GET_PATHS = {
 AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/")
 AUTH_EXEMPT_PATHS = frozenset({
     "/api/socket-health",
-    "/api/telegram-user",  # validates Telegram's signed initData itself
 })
 # A verified session is remembered this long so a dashboard polling ~20
 # endpoints does not turn into ~20 Mongo reads per refresh. This is also the
@@ -80,41 +76,6 @@ class AuthService:
         if not expected:
             return False
         return bool(token) and timing_safe_eq(token.strip(), expected.strip())
-
-    # ------------------------------------------------------------- telegram
-    @staticmethod
-    def validate_telegram_init_data(init_data: str, bot_token: str, max_age_s: int = 86400) -> dict[str, Any] | None:
-        if not init_data or not bot_token:
-            return None
-        try:
-            pairs = sorted(
-                (k, v) for k, v in urllib.parse.parse_qsl(init_data, keep_blank_values=True) if k != "hash"
-            )
-            data_check = "\n".join(f"{k}={v}" for k, v in pairs)
-            secret = hmac.new(b"WebAppData", bot_token.encode(), hashlib.sha256).digest()
-            computed = hmac.new(secret, data_check.encode(), hashlib.sha256).hexdigest()
-            provided = urllib.parse.parse_qs(init_data, keep_blank_values=True).get("hash", [""])[0]
-            if not hmac.compare_digest(computed, provided):
-                return None
-            params = {k: v for k, v in pairs}
-            auth_date = int(params.get("auth_date", "0"))
-            if auth_date and time.time() - auth_date > max_age_s:
-                return None
-            user_raw = params.get("user")
-            user = json.loads(user_raw) if user_raw else None
-            if not isinstance(user, dict) or "id" not in user:
-                return None
-            return {"user": user, "authDate": auth_date, "params": params}
-        except Exception:
-            log.exception("telegram initData validation failed")
-            return None
-
-    def telegram_allowed(self, tg_id: str) -> bool:
-        allow = self.cfg.TELEGRAM_ALLOWED_USER_IDS.strip()
-        if not allow:
-            return True
-        allowed = {x.strip() for x in allow.split(",") if x.strip()}
-        return str(tg_id) in allowed
 
     # ------------------------------------------------------------ email otp
     def _code_hash(self, email: str, code: str) -> str:
@@ -247,7 +208,7 @@ class AuthService:
           * The login flow and the EA bridge carry their own credentials.
           * GETs on PUBLIC_GET_PATHS are open iff PUBLIC_DASHBOARD_READ.
           * Everything else — every mutation, every non-listed read — needs a
-            token, a session, or a verified Telegram identity.
+            token, a session, .
         Fails closed: anything not explicitly open requires credentials.
         """
         if method == "OPTIONS":
@@ -264,7 +225,7 @@ class AuthService:
         )
 
     def has_valid_credentials(self, headers: Mapping[str, str]) -> bool:
-        """Check app token, email session, then Telegram initData. May hit
+        """Check app token, then email session. May hit
         Mongo (session lookup) — call it off the event loop."""
         if self.check_app_token(headers.get("x-app-token")):
             return True
@@ -272,11 +233,4 @@ class AuthService:
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else None
         if bearer and self.check_app_token(bearer):
             return True
-        if self.session_email(headers.get("x-session-token") or bearer):
-            return True
-        init_data = headers.get("x-telegram-init-data")
-        if init_data:
-            parsed = self.validate_telegram_init_data(init_data, self.cfg.TELEGRAM_BOT_TOKEN)
-            if parsed and self.telegram_allowed(str(parsed["user"]["id"])):
-                return True
-        return False
+        return bool(self.session_email(headers.get("x-session-token") or bearer))

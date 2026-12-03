@@ -1,8 +1,7 @@
-"""Alert dispatch — Telegram + VAPID web push.
+"""Alert dispatch — VAPID web push (browser/PWA notifications).
 
 Port of Node `alert-dispatcher.js` / `web-push.js` / `web-push-store.js`.
-Every send is logged; failures are surfaced, never swallowed. Telegram
-messages are plain-text, aligned with the old bot's formatting rules.
+Every send is logged; failures are surfaced, never swallowed.
 """
 
 from __future__ import annotations
@@ -10,8 +9,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from typing import Any
-
-import httpx
 
 from config import Settings
 
@@ -27,34 +24,6 @@ class AlertDispatcher:
         self.cfg = settings
         self.db = db
 
-    # ------------------------------------------------------------ telegram
-    def _chat_ids(self) -> list[str]:
-        configured = [c.strip() for c in self.cfg.TELEGRAM_CHAT_IDS.split(",") if c.strip()]
-        if configured:
-            return configured
-        return self.db.get_subscriber_chat_ids()
-
-    async def send_telegram(self, text: str, chat_ids: list[str] | None = None) -> dict[str, Any]:
-        token = self.cfg.TELEGRAM_BOT_TOKEN
-        if not token:
-            return {"sent": 0, "reason": "TELEGRAM_BOT_TOKEN not configured"}
-        ids = chat_ids if chat_ids is not None else self._chat_ids()
-        sent = 0
-        async with httpx.AsyncClient(timeout=10) as client:
-            for chat_id in ids:
-                try:
-                    r = await client.post(
-                        f"https://api.telegram.org/bot{token}/sendMessage",
-                        json={"chat_id": chat_id, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True},
-                    )
-                    if r.status_code == 200:
-                        sent += 1
-                    else:
-                        log.warning("telegram send failed chat=%s status=%s", chat_id, r.status_code)
-                except Exception:
-                    log.exception("telegram send error chat=%s", chat_id)
-        return {"sent": sent, "total": len(ids)}
-
     def format_signal(self, sig: dict[str, Any]) -> str:
         emoji = SIGNAL_EMOJI.get(str(sig.get("action", "")).upper(), "\u2022")
         score = (sig.get("score") or {}).get("final")
@@ -64,7 +33,7 @@ class AlertDispatcher:
         targets = sig.get("targets") or []
         entry_s = entry.get("midPoint") if isinstance(entry, dict) else entry
         lines = [
-            f"{emoji} <b>{sig.get('action')} {sig.get('symbol')}</b> ({sig.get('timeframe')})",
+            f"{emoji} {sig.get('action')} {sig.get('symbol')} ({sig.get('timeframe')})",
             f"Score: {score} | Regime: {regime}",
         ]
         if entry_s is not None:
@@ -81,10 +50,14 @@ class AlertDispatcher:
         return "\n".join(lines)
 
     async def dispatch_signal(self, sig: dict[str, Any]) -> None:
-        text = self.format_signal(sig)
-        chat_ids = [self.cfg.GRADE_A_CHANNEL_ID] if (sig.get("score") or {}).get("grade") == "A" and self.cfg.GRADE_A_CHANNEL_ID else None
-        result = await self.send_telegram(text, chat_ids)
-        log.info("signal alert dispatched", extra={"symbol": sig.get("symbol"), "sent": result.get("sent")})
+        result = await self.send_web_push({
+            "body": self.format_signal(sig),
+            "url": "/",
+            "timestamp": sig.get("timestamp"),
+        })
+        log.info("signal alert dispatched",
+                 extra={"symbol": sig.get("symbol"), "sent": result.get("sent"),
+                        "reason": result.get("reason")})
 
     # ------------------------------------------------------------ web push
     async def send_web_push(self, payload: dict[str, Any], user_id: str | None = None) -> dict[str, Any]:

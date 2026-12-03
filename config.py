@@ -45,7 +45,9 @@ class Settings(BaseSettings):
     APP_ACCESS_TOKEN: str = ""
     EA_SECRET: str = ""
     TRADINGVIEW_WEBHOOK_SECRET: str = ""
-    PUBLIC_DASHBOARD_READ: bool = True
+    # Institutional default: nothing is readable without a login. Opt in to
+    # public read-only dashboards explicitly.
+    PUBLIC_DASHBOARD_READ: bool = False
     EMAIL_AUTH_REQUIRED: bool = True
     CORS_ORIGIN: str = ""
     API_RATE_LIMIT_PER_MIN: int = Field(default=120, ge=1)
@@ -57,11 +59,7 @@ class Settings(BaseSettings):
     EMAIL_FROM: str = "OMNICEE <noreply@omnicee.app>"
     ALLOW_DEV_OTP: bool = False
 
-    # ---- telegram / alerts ----------------------------------------------
-    TELEGRAM_BOT_TOKEN: str = ""
-    TELEGRAM_CHAT_IDS: str = ""
-    TELEGRAM_ALLOWED_USER_IDS: str = ""
-    GRADE_A_CHANNEL_ID: str = ""
+    # ---- alerts (web push) ----------------------------------------------
     WEB_PUSH_SUBJECT: str = ""
     WEB_PUSH_PUBLIC_KEY: str = ""
     WEB_PUSH_PRIVATE_KEY: str = ""
