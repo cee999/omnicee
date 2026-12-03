@@ -5,12 +5,6 @@ now owns everything: feeds, auth, the Socket.IO bridge, the REST surface
 in api/server.py, and the analytical pipeline below. `analyse()` is called
 in-process from orchestrator/engine.py — nothing calls it over HTTP anymore.
 
-The /v1/analyze, /v1/calibration/fit and /v1/agents routes below (plus the
-BRAIN_SHARED_SECRET gate on them) are a leftover from the old two-service
-split, where a separate Node process called this brain over the network.
-They are dead code in the current single-service architecture: harmless,
-but candidates for removal rather than a boundary anything still depends on.
-
 Every route validates its body against the contracts module, so a
 frontend/backend field-name disagreement is a 422 at the boundary rather than
 a wrong number on a chart.
@@ -21,24 +15,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import secrets
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
-from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
 
 from config import Settings, get_settings
-from contracts.market import MarketSnapshot
-from contracts.signals import AnalysisResult
 from ensemble.calibration import Calibrator
 from orchestrator.diagnostics import DiagnosticCollector
 from orchestrator.startup_validator import StartupValidator
-from pipeline import PipelineDeps, analyse
-from risk.gates import AccountState
 from services.auth import AuthService
 from services.db import Database
 
@@ -46,40 +33,6 @@ log = logging.getLogger("omnicee.api")
 
 SERVICE_VERSION = "0.1.0"
 _STARTED_AT = time.time()
-
-
-class AccountStatePayload(BaseModel):
-    balance: float = Field(default=0.0, ge=0.0)
-    daily_pnl_pct: float = 0.0
-    drawdown_pct: float = Field(default=0.0, ge=0.0)
-    consecutive_losses: int = Field(default=0, ge=0)
-    trades_today: int = Field(default=0, ge=0)
-    open_positions: int = Field(default=0, ge=0)
-
-    def to_state(self) -> AccountState:
-        return AccountState(
-            balance=self.balance,
-            daily_pnl_pct=self.daily_pnl_pct,
-            drawdown_pct=self.drawdown_pct,
-            consecutive_losses=self.consecutive_losses,
-            trades_today=self.trades_today,
-            open_positions=self.open_positions,
-            known=True,
-        )
-
-
-class AnalyzeRequest(BaseModel):
-    snapshot: MarketSnapshot
-    account: AccountStatePayload | None = None
-    # Engine context for context-aware agents (news, COT, sentiment, calendar).
-    external: dict[str, Any] = Field(default_factory=dict)
-
-
-class CalibrationFitRequest(BaseModel):
-    """Closed outcomes used to refit the probability curve."""
-
-    scores: list[float] = Field(..., min_length=1, max_length=50_000)
-    wins: list[int] = Field(..., min_length=1, max_length=50_000)
 
 
 async def _run_startup_validation(app: FastAPI) -> None:
@@ -147,26 +100,6 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None if _IS_PROD else "/openapi.json",
 )
-
-
-def require_secret(
-    x_brain_secret: Annotated[str | None, Header()] = None,
-    settings: Settings = Depends(get_settings),
-) -> None:
-    """Constant-time shared-secret check, guarding the dead /v1/* routes below.
-
-    Nothing in this service's own runtime sends this header — analyse() is
-    called in-process now, not over HTTP. BRAIN_SHARED_SECRET is optional
-    (config.py does not require it, unlike EA_SECRET/MONGODB_URI), so with
-    no secret configured this check no-ops rather than blocking boot.
-    """
-    expected = settings.BRAIN_SHARED_SECRET
-    if not expected:
-        if settings.is_production:  # pragma: no cover - config guards this
-            raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "secret not configured")
-        return
-    if not x_brain_secret or not secrets.compare_digest(x_brain_secret, expected):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid or missing brain secret")
 
 
 @app.middleware("http")
@@ -240,45 +173,7 @@ async def health(settings: Settings = Depends(get_settings)) -> dict[str, object
         "symbols": settings.symbols,
         "timeframes": settings.timeframes,
         "calibration": cal.report.as_dict() if cal else None,
-        "authRequired": bool(settings.BRAIN_SHARED_SECRET),
     }
-
-
-@app.post(
-    "/v1/analyze",
-    response_model=AnalysisResult,
-    dependencies=[Depends(require_secret)],
-    tags=["analysis"],
-)
-async def analyze(req: AnalyzeRequest, request: Request) -> AnalysisResult:
-    """Analyse one symbol. Always 200 with a body — `signal` is null when
-    nothing fired, and `blockedReasons` says why."""
-    deps = PipelineDeps(settings=app.state.settings, calibrator=app.state.calibrator)
-    account = req.account.to_state() if req.account else AccountState()
-    return await analyse(
-        req.snapshot, deps, account=account, request_id=request.state.request_id,
-        external=req.external,
-    )
-
-
-@app.post("/v1/calibration/fit", dependencies=[Depends(require_secret)], tags=["analysis"])
-async def fit_calibration(req: CalibrationFitRequest) -> dict[str, object]:
-    """Refit the score-to-probability curve on closed trade outcomes."""
-    if len(req.scores) != len(req.wins):
-        raise HTTPException(422, "scores and wins must be the same length")
-    report = app.state.calibrator.fit(req.scores, req.wins)
-    return report.as_dict()
-
-
-@app.get("/v1/agents", dependencies=[Depends(require_secret)], tags=["analysis"])
-async def list_agents() -> list[dict[str, object]]:
-    """Introspection for the UI's pipeline view."""
-    from agents.registry import build_agents
-
-    return [
-        {"name": a.name, "baseWeight": a.base_weight, "minBars": a.min_bars}
-        for a in build_agents()
-    ]
 
 
 # ---- full public surface (replaces the Node api/server.js routes) ----

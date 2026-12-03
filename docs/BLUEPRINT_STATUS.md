@@ -27,12 +27,13 @@ lives at `docs/ci.yml.example`. Activate with
 | 013c14d | Startup validator in background, shares the app's DB | Reports config problems without blocking boot or opening a 2nd Mongo pool |
 | d995f99 | Frontend repair + System-tab health panel | 6d7c8f1 left Python docstrings in `.js/.jsx` and a Socket.IO-incompatible client |
 | (this) | 15 blocking DB/Brevo calls moved off the event loop | Single loop hosts feeds + engine + sockets; one slow login froze live prices for up to 10 s |
+| 84167c0+ | Dead `/v1/*` routes, `BRAIN_SHARED_SECRET` and the vendored `.grok/` design-tool dump (4k+ lines of non-product code) removed | Nothing called them; they were attack surface and noise a buyer would have to read past |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
 
 `services/auth.py::AuthService.requires_credentials`, enforced in `api/app.py::dashboard_auth`.
-Fails closed. Open: static dashboard, `/health`, `/docs`, `/v1/*` (own secret),
+Fails closed. Open: static dashboard, `/health`, `/docs`,
 `/api/auth/*` (login), `/api/ea/*` (EA secret), `/api/telegram-user` (signed
 initData), and GETs in `PUBLIC_GET_PATHS` while `PUBLIC_DASHBOARD_READ=true`.
 Everything else needs `x-app-token`, an email-session Bearer/`x-session-token`,
@@ -53,23 +54,20 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    opaque. *Owner decision:* keep, or boot degraded and show it on
    `/api/system-status` (EA routes already 503 without the secret; Mongo-less
    means no login).
-3. **Dead `/v1/analyze`, `/v1/calibration/fit`, `/v1/agents` + `BRAIN_SHARED_SECRET`**
-   (leftover from the Node/Python split). Safe to delete together with their
-   tests in `tests/test_api.py`. *Owner decision pending.*
-4. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
+3. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
    check). It streams the same data as public GETs, so it is consistent today,
    but must be gated if `PUBLIC_DASHBOARD_READ` is ever turned off.
-5. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
+4. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
    `render.yaml` does not set it — keep it that way; rely on sessions.
-6. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
+5. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
    Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
    contract; generate frontend types from it (§28).
-7. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+6. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
    `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
    lines. Split incrementally behind tests; do not rewrite.
-8. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+7. **No frontend tests** (Vitest / Playwright), no load or failure-injection
    tests (feed stops, Mongo down mid-request, malformed AI output).
-9. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+8. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
 

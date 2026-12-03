@@ -114,7 +114,7 @@ services:
   # ── Single combined service: REST + Socket.IO + feeds + engine +
   # React dashboard, all in ONE Python process. The old two-service
   # split (Node edge + Python brain) is gone: in-process calls replace
-  # the HTTP hop, BRAIN_URL/BRAIN_SHARED_SECRET are no longer needed.
+  # the HTTP hop.
   - type: web
     name: omnicee
     runtime: python

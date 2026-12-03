@@ -28,7 +28,6 @@ def _svc(**overrides) -> tuple[AuthService, _StubDB]:
     ("HEAD", "/api/signals", False),
     ("GET", "/health", False),                # outside /api
     ("GET", "/", False),                      # static dashboard
-    ("GET", "/v1/agents", False),             # has its own brain secret
     ("OPTIONS", "/api/outcomes", False),      # CORS preflight
     ("POST", "/api/auth/email/request", False),
     ("POST", "/api/auth/email/verify", False),
@@ -101,7 +100,6 @@ def test_unknown_session_is_rejected_and_not_cached():
 def client(monkeypatch):
     monkeypatch.setenv("NODE_ENV", "test")
     monkeypatch.setenv("APP_ACCESS_TOKEN", APP_TOKEN)
-    monkeypatch.setenv("BRAIN_SHARED_SECRET", "test-secret-value-at-least-24-chars")
     reset_settings_cache()
     with TestClient(app) as c:
         yield c

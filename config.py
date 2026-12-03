@@ -38,9 +38,6 @@ class Settings(BaseSettings):
     SERVICE_NAME: str = "omnicee-brain"
 
     # ---- auth ----------------------------------------------------------
-    # Shared secret for internal /v1/* analysis endpoints. Optional: when the
-    # whole backend is one service these routes are loopback-only.
-    BRAIN_SHARED_SECRET: str = ""
     # Browser/API surface.
     APP_ACCESS_TOKEN: str = ""
     EA_SECRET: str = ""
@@ -218,8 +215,6 @@ class Settings(BaseSettings):
                     "production requires OTP_PEPPER to be set to a private random value "
                     "(the built-in default is public in the repo)"
                 )
-            if self.BRAIN_SHARED_SECRET and len(self.BRAIN_SHARED_SECRET) < 24:
-                raise ValueError("BRAIN_SHARED_SECRET must be >= 24 characters")
         return self
 
     # ---- derived ---------------------------------------------------------

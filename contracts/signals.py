@@ -194,7 +194,7 @@ class Signal(BaseModel):
 
 
 class AnalysisResult(BaseModel):
-    """Full envelope returned by POST /v1/analyze.
+    """Full envelope returned by pipeline.analyse().
 
     Always returns 200 with a body, even when no signal fired. `signal` is
     None when there is nothing to act on, and `stage_timings` gives the UI the
