@@ -257,8 +257,6 @@ bool PlaceTrade(string symbol, string action, double sl, double tp)
 void PollApprovedSignals()
 {
    string url = InpServerURL + "/api/ea/signals";
-   if(InpEASecret != "")
-      url += "?secret=" + InpEASecret;
 
    string headers = "Content-Type: application/json\r\n";
    if(InpEASecret != "")

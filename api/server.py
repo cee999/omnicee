@@ -26,7 +26,7 @@ contract so `webapp-react` keeps working unchanged:
   POST /api/auth/email/verify     verify OTP -> session token
   POST /api/auth/email/logout     drop session
   GET  /api/auth/me               session identity
-  POST /api/alerts/test       fire a test push/telegram
+  POST /api/alerts/test       fire a test web-push alert
 
 Socket.IO events out: market_update, signal, engine_telemetry, feed_health.
 """
@@ -41,6 +41,7 @@ from typing import Annotated, Any
 import socketio
 from fastapi import APIRouter, Header, HTTPException, Request
 
+from config import get_settings
 from feeds.api_vault import status_report as vault_report
 from feeds.cot import CotFeed, CotReport
 from feeds.integrity import DataIntegrityMonitor
@@ -64,7 +65,14 @@ from services.auth import timing_safe_eq
 
 log = logging.getLogger("omnicee.api.server")
 
-sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins="*")
+def _socket_origins() -> list[str] | None:
+    """Same-origin only unless CORS_ORIGIN lists explicit origins. Never '*'."""
+    raw = get_settings().CORS_ORIGIN
+    origins = [o.strip() for o in raw.split(",") if o.strip() and o.strip() != "*"]
+    return origins or None
+
+
+sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins=_socket_origins())
 
 router = APIRouter(prefix="/api")
 
@@ -380,8 +388,52 @@ async def alerts_test(request: Request) -> dict[str, Any]:
     alerts = getattr(request.app.state, "alerts", None) if _engine(request) else None
     if alerts is None:
         raise HTTPException(503, "engine disabled")
-    result = await alerts.send_telegram("OMNICEE test alert — Python backend live")
-    return {"ok": True, "telegram": result}
+    result = await alerts.send_web_push({"body": "OMNICEE test alert — backend live", "url": "/"})
+    return {"ok": True, "webPush": result}
+
+
+@router.get("/push/public-key")
+async def push_public_key(request: Request) -> dict[str, Any]:
+    key = _cfg(request).WEB_PUSH_PUBLIC_KEY
+    if not key:
+        raise HTTPException(503, "web push not configured")
+    return {"publicKey": key}
+
+
+def _push_user(request: Request) -> str:
+    """Stable id for the caller: session email when present, else 'shared'."""
+    auth = getattr(request.app.state, "auth", None)
+    token = request.headers.get("x-session-token") or ""
+    if not token:
+        bearer = request.headers.get("authorization") or ""
+        token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+    email = auth.session_email(token) if (auth and token) else None
+    return email or "shared"
+
+
+@router.post("/push/subscribe")
+async def push_subscribe(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else body
+    endpoint = str(sub.get("endpoint", ""))
+    if not endpoint.startswith("https://") or not isinstance(sub.get("keys"), dict):
+        raise HTTPException(422, "a valid PushSubscription (https endpoint + keys) is required")
+    db = _db(request)
+    if db is None:
+        raise HTTPException(503, "persistence disabled")
+    user = await asyncio.to_thread(_push_user, request)
+    await asyncio.to_thread(db.save_push_subscription, user, sub)
+    return {"ok": True}
+
+
+@router.post("/push/unsubscribe")
+async def push_unsubscribe(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+    endpoint = str(body.get("endpoint", ""))
+    db = _db(request)
+    if db is None or not endpoint:
+        raise HTTPException(422, "endpoint required")
+    user = await asyncio.to_thread(_push_user, request)
+    await asyncio.to_thread(db.remove_push_subscription, user, endpoint)
+    return {"ok": True}
 
 
 # ------------------------------------------------- frontend-only endpoints
@@ -494,23 +546,6 @@ async def record_outcome(request: Request, body: dict[str, Any]) -> dict[str, An
     return {"ok": doc is not None, "outcome": doc}
 
 
-@router.get("/telegram-user")
-async def telegram_user(request: Request) -> dict[str, Any]:
-    """Validate Telegram Mini App initData and echo the user."""
-    auth = getattr(request.app.state, "auth", None)
-    cfg = _cfg(request)
-    init_data = request.query_params.get("initData") or ""
-    user = auth.validate_telegram_init_data(init_data, cfg.TELEGRAM_BOT_TOKEN) if auth else None
-    if user is None:
-        raise HTTPException(401, "invalid initData")
-    tg = user["user"]
-    if not auth.telegram_allowed(tg.get("id", "")):
-        raise HTTPException(403, "user not allowlisted")
-    if db := _db(request):
-        await asyncio.to_thread(db.upsert_telegram_user, tg)
-    return {"ok": True, "user": tg}
-
-
 # -------------------------------------------------------- MT5 EA bridge
 def _require_ea_secret(request: Request, secret: str | None) -> None:
     expected = _cfg(request).EA_SECRET
@@ -522,10 +557,9 @@ def _require_ea_secret(request: Request, secret: str | None) -> None:
 
 @router.post("/ea/balance")
 async def ea_balance(request: Request, body: dict[str, Any],
-                     x_ea_secret: Annotated[str | None, Header()] = None,
-                     secret: str | None = None) -> dict[str, Any]:
+                     x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
     """MT5 EA account sync — gates and sizing run on the real balance."""
-    _require_ea_secret(request, secret or x_ea_secret)
+    _require_ea_secret(request, x_ea_secret)
     engine = _engine(request)
     if engine is None:
         raise HTTPException(503, "engine disabled")
@@ -548,9 +582,10 @@ async def ea_balance(request: Request, body: dict[str, Any],
 
 
 @router.get("/ea/signals")
-async def ea_signals(request: Request, secret: str | None = None) -> dict[str, Any]:
+async def ea_signals(request: Request,
+                     x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
     """Latest executable signals for the MT5 EA poller."""
-    _require_ea_secret(request, secret)
+    _require_ea_secret(request, x_ea_secret)
     db = _db(request)
     rows = await asyncio.to_thread(db.get_signals, limit=20) if db else []
     now = time.time() * 1000
@@ -565,9 +600,10 @@ async def ea_signals(request: Request, secret: str | None = None) -> dict[str, A
 
 
 @router.post("/ea/prices")
-async def ea_prices(request: Request, body: dict[str, Any], secret: str | None = None) -> dict[str, Any]:
+async def ea_prices(request: Request, body: dict[str, Any],
+                    x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
     """Broker tick push from the MT5 EA (source rank 100 — beats every feed)."""
-    _require_ea_secret(request, secret)
+    _require_ea_secret(request, x_ea_secret)
     fm = _fm(request)
     if fm is None:
         raise HTTPException(503, "engine disabled")
@@ -612,8 +648,18 @@ async def _socket_bridge(app) -> None:
 
 # ---- Socket.IO client contract (subscribe / history / heartbeat) ---------
 @sio.event
-async def connect(sid: str, environ: dict[str, Any]) -> None:
+async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
     state = getattr(sio, "omnicee_state", None)
+    svc = getattr(state, "auth", None)
+    if svc is None:
+        raise ConnectionRefusedError("service starting")
+    cfg = getattr(state, "settings", None) or get_settings()
+    if not cfg.PUBLIC_DASHBOARD_READ:
+        creds = auth if isinstance(auth, dict) else {}
+        headers = {"x-app-token": str(creds.get("appToken") or ""),
+                   "x-session-token": str(creds.get("sessionToken") or "")}
+        if not await asyncio.to_thread(svc.has_valid_credentials, headers):
+            raise ConnectionRefusedError("authentication required")
     ready = state is not None and getattr(state, "engine", None) is not None
     try:
         await sio.emit("engine_ready", {"ok": ready}, to=sid)

@@ -3,12 +3,6 @@ middleware actually enforces it. Fails-closed behaviour is the point."""
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
-import time
-import urllib.parse
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,23 +11,15 @@ from config import Settings, reset_settings_cache
 from services.auth import PUBLIC_GET_PATHS, AuthService
 from tests.test_auth import _StubDB
 
-BOT_TOKEN = "123456:TEST-BOT-TOKEN"
 APP_TOKEN = "app-token-for-tests"
 
 
 def _svc(**overrides) -> tuple[AuthService, _StubDB]:
-    cfg = Settings(NODE_ENV="test", APP_ACCESS_TOKEN=APP_TOKEN, TELEGRAM_BOT_TOKEN=BOT_TOKEN,
+    overrides.setdefault("PUBLIC_DASHBOARD_READ", True)
+    cfg = Settings(NODE_ENV="test", APP_ACCESS_TOKEN=APP_TOKEN,
                    **overrides)
     db = _StubDB()
     return AuthService(cfg, db), db  # type: ignore[arg-type]
-
-
-def _telegram_init_data(user_id: int = 42, age_s: int = 0, token: str = BOT_TOKEN) -> str:
-    fields = {"auth_date": str(int(time.time()) - age_s), "user": json.dumps({"id": user_id})}
-    check = "\n".join(f"{k}={v}" for k, v in sorted(fields.items()))
-    secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
-    fields["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
-    return urllib.parse.urlencode(fields)
 
 
 # ----------------------------------------------------------- policy (pure)
@@ -47,7 +33,6 @@ def _telegram_init_data(user_id: int = 42, age_s: int = 0, token: str = BOT_TOKE
     ("POST", "/api/auth/email/request", False),
     ("POST", "/api/auth/email/verify", False),
     ("GET", "/api/ea/signals", False),        # EA secret checked in the route
-    ("GET", "/api/telegram-user", False),     # validates signed initData itself
     ("POST", "/api/outcomes", True),          # mutation of learning data
     ("POST", "/api/alerts/test", True),       # fires real alerts
     ("GET", "/api/journal", True),            # not on the public list
@@ -111,25 +96,6 @@ def test_unknown_session_is_rejected_and_not_cached():
     assert "nope" not in svc._session_cache
 
 
-def test_valid_telegram_init_data_accepted():
-    svc, _ = _svc()
-    assert svc.has_valid_credentials({"x-telegram-init-data": _telegram_init_data()})
-
-
-def test_forged_or_stale_telegram_init_data_rejected():
-    svc, _ = _svc()
-    assert not svc.has_valid_credentials(
-        {"x-telegram-init-data": _telegram_init_data(token="999:OTHER-BOT")})
-    assert not svc.has_valid_credentials(
-        {"x-telegram-init-data": _telegram_init_data(age_s=2 * 86400)})
-
-
-def test_telegram_allowlist_is_enforced():
-    svc, _ = _svc(TELEGRAM_ALLOWED_USER_IDS="7")
-    assert not svc.has_valid_credentials({"x-telegram-init-data": _telegram_init_data(user_id=42)})
-    assert svc.has_valid_credentials({"x-telegram-init-data": _telegram_init_data(user_id=7)})
-
-
 # ----------------------------------------------- middleware (integration)
 @pytest.fixture
 def client(monkeypatch):
@@ -156,9 +122,9 @@ def test_non_public_read_requires_credentials(client):
     assert client.get("/api/system-status").status_code == 401
 
 
-def test_public_dashboard_read_still_open(client):
-    assert client.get("/health").status_code == 200
-    assert client.get("/api/health").status_code == 200
+def test_only_liveness_is_open_by_default(client):
+    assert client.get("/health").status_code == 200          # Render's probe
+    assert client.get("/api/health").status_code == 401      # detailed health needs a login
 
 
 def test_login_flow_is_never_gated(client):
@@ -170,4 +136,18 @@ def test_authenticated_request_passes_and_gets_security_headers(client):
     r = client.get("/api/system-status", headers={"x-app-token": APP_TOKEN})
     assert r.status_code == 200
     assert r.headers["x-content-type-options"] == "nosniff"
-    assert "x-frame-options" not in r.headers        # Telegram Mini App is an iframe
+    assert r.headers["x-frame-options"] == "DENY"
+    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+
+
+def test_default_is_closed_for_institutional_deployments():
+    """Nothing is readable without a credential unless explicitly opened."""
+    assert Settings(NODE_ENV="test").PUBLIC_DASHBOARD_READ is False
+    svc, _ = _svc(PUBLIC_DASHBOARD_READ=False)
+    assert svc.requires_credentials("GET", "/api/market")
+    assert svc.requires_credentials("GET", "/api/signals")
+
+
+def test_production_rejects_default_otp_pepper():
+    with pytest.raises(ValueError, match="OTP_PEPPER"):
+        Settings(NODE_ENV="production", EA_SECRET="x" * 32, MONGODB_URI="mongodb://h/x")

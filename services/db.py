@@ -17,7 +17,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from pymongo import ASCENDING, DESCENDING, MongoClient, ReturnDocument
+from pymongo import ASCENDING, DESCENDING, MongoClient
 
 log = logging.getLogger(__name__)
 
@@ -196,27 +196,6 @@ class Database:
             return []
 
     # ---------------------------------------------------------------- users
-    def upsert_telegram_user(self, user: dict[str, Any]) -> dict[str, Any] | None:
-        db = self._db()
-        if db is None or not user.get("id"):
-            return None
-        try:
-            doc = db.users.find_one_and_update(
-                {"telegramId": str(user["id"])},
-                {"$set": {
-                    "username": user.get("username"),
-                    "firstName": user.get("first_name"),
-                    "lastName": user.get("last_name"),
-                    "languageCode": user.get("language_code"),
-                    "lastSeenAt": _now(),
-                }, "$setOnInsert": {"subscribed": True, "createdAt": _now()}},
-                upsert=True, return_document=ReturnDocument.AFTER,
-            )
-            return doc
-        except Exception:
-            log.exception("upsert_telegram_user failed")
-            return None
-
     def upsert_email_user(self, email: str) -> None:
         db = self._db()
         if db is None:
@@ -225,22 +204,12 @@ class Database:
             db.users.update_one(
                 {"email": email},
                 {"$set": {"lastSeenAt": _now(), "authProvider": "email"},
-                 "$setOnInsert": {"telegramId": f"email:{email}", "subscribed": True, "createdAt": _now()}},
+                 "$setOnInsert": {"telegramId": f"email:{email}",  # legacy unique-index key (kept: no migration)
+                                  "subscribed": True, "createdAt": _now()}},
                 upsert=True,
             )
         except Exception:
             log.exception("upsert_email_user failed")
-
-    def get_subscriber_chat_ids(self) -> list[str]:
-        db = self._db()
-        if db is None:
-            return []
-        try:
-            rows = db.users.find({"subscribed": {"$ne": False}, "telegramId": {"$exists": True}}, {"telegramId": 1})
-            return [r["telegramId"] for r in rows if str(r.get("telegramId", "")).isdigit()]
-        except Exception:
-            log.exception("get_subscriber_chat_ids failed")
-            return []
 
     # ----------------------------------------------------------------- otp
     def save_otp(self, email: str, code_hash: str, ttl_minutes: int = 10) -> None:

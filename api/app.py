@@ -136,13 +136,16 @@ async def lifespan(app: FastAPI):
     log.info("brain shutting down")
 
 
+_IS_PROD = get_settings().is_production
+
 app = FastAPI(
     title="OMNICee Brain",
     version=SERVICE_VERSION,
     description="OMNICee backend: feeds, analysis engine, REST + Socket.IO, and the dashboard.",
     lifespan=lifespan,
-    docs_url="/docs",
-    openapi_url="/openapi.json",
+    docs_url=None if _IS_PROD else "/docs",
+    redoc_url=None,
+    openapi_url=None if _IS_PROD else "/openapi.json",
 )
 
 
@@ -208,9 +211,19 @@ async def request_context(request: Request, call_next):
         )
     response.headers["x-request-id"] = rid
     response.headers["x-response-time-ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
-    # No X-Frame-Options: the dashboard runs inside Telegram's Mini App webview.
     response.headers.setdefault("x-content-type-options", "nosniff")
     response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("x-frame-options", "DENY")
+    response.headers.setdefault("permissions-policy", "camera=(), microphone=(), geolocation=()")
+    response.headers.setdefault("cross-origin-opener-policy", "same-origin")
+    response.headers.setdefault(
+        "content-security-policy",
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss: https:; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
+    if _IS_PROD:
+        response.headers.setdefault("strict-transport-security",
+                                    "max-age=31536000; includeSubDomains")
     return response
 
 
