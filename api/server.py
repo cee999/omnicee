@@ -346,7 +346,7 @@ async def auth_email_request(request: Request, body: dict[str, Any]) -> dict[str
     cfg = _cfg(request)
     out = await asyncio.to_thread(  # Brevo HTTP call: up to 10s, must not stall the loop
         auth.request_otp, str(body.get("email", "")),
-        request.client.host if request.client else "unknown")
+        getattr(request.state, "client_ip", "unknown"))
     if out.get("status"):
         raise HTTPException(out.pop("status"), out.get("error", "rate limited"))
     if out.get("devCode") and cfg.NODE_ENV == "production" and not cfg.ALLOW_DEV_OTP:

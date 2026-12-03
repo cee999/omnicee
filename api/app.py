@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import time
 import uuid
@@ -28,6 +29,7 @@ from orchestrator.diagnostics import DiagnosticCollector
 from orchestrator.startup_validator import StartupValidator
 from services.auth import AuthService
 from services.db import Database
+from services.ratelimit import Decision, RateLimiter, Tier, classify, client_ip
 
 log = logging.getLogger("omnicee.api")
 
@@ -60,6 +62,7 @@ async def lifespan(app: FastAPI):
     # Always present, engine or not: the auth middleware and /api/system-status
     # depend on them. Database connects lazily and is inert without MONGODB_URI.
     app.state.diagnostics = DiagnosticCollector()
+    app.state.limiter = RateLimiter()
     app.state.startup_report = None
     app.state.db = Database(
         cfg.MONGODB_URI, cfg.MONGODB_DB, cfg.MONGODB_MAX_POOL,
@@ -102,12 +105,33 @@ app = FastAPI(
 )
 
 
+def _rate_limited(request: Request, d: Decision, bucket: str) -> JSONResponse:
+    """429 with Retry-After. Logs the first denial per key per minute, not each."""
+    retry = max(1, math.ceil(d.retry_after_s))
+    if d.should_log:
+        log.warning("rate limited",
+                    extra={"bucket": bucket, "path": request.url.path, "method": request.method,
+                           "limit_per_min": d.limit,
+                           "request_id": getattr(request.state, "request_id", None)})
+    return JSONResponse(
+        status_code=429,
+        content={"error": "rate limit exceeded", "retryAfterSec": retry,
+                 "requestId": getattr(request.state, "request_id", None)},
+        headers={"retry-after": str(retry), "x-ratelimit-limit": str(d.limit),
+                 "x-ratelimit-remaining": "0"})
+
+
 @app.middleware("http")
 async def dashboard_auth(request: Request, call_next):
-    """Enforce the dashboard auth policy (see AuthService.requires_credentials).
+    """Rate limiting + dashboard auth policy (see AuthService.requires_credentials).
+
+    Order matters. A per-IP flood guard runs *before* authentication so that an
+    unauthenticated flood cannot reach the session lookup (a Mongo read). The
+    per-identity READ/WRITE limit runs *after*, keyed on the credential that
+    validated, so one office behind a shared IP is not throttled as one client.
 
     Registered before ``request_context`` on purpose: Starlette runs the
-    last-registered middleware outermost, so a 401 from here still gets a
+    last-registered middleware outermost, so a 401/429 from here still gets a
     request id, timing and security headers.
     """
     path = request.url.path
@@ -116,15 +140,44 @@ async def dashboard_auth(request: Request, call_next):
         if path.startswith("/api/"):  # lifespan has not finished: fail closed
             return JSONResponse(status_code=503, content={"error": "service starting"})
         return await call_next(request)
-    # Credential checks can hit Mongo (sync driver): keep them off the loop.
-    if auth.requires_credentials(request.method, path) and not await asyncio.to_thread(
-            auth.has_valid_credentials, request.headers):
-        log.info("unauthenticated request rejected",
-                 extra={"path": path, "method": request.method,
-                        "request_id": getattr(request.state, "request_id", None)})
-        return JSONResponse(status_code=401, content={
-            "error": "authentication required",
-            "requestId": getattr(request.state, "request_id", None)})
+
+    cfg: Settings = request.app.state.settings
+    limiter: RateLimiter = request.app.state.limiter
+    tier = classify(request.method, path) if cfg.RATE_LIMIT_ENABLED else None
+    ip = client_ip(request.headers.get("x-forwarded-for"),
+                   request.client.host if request.client else None, cfg.TRUSTED_PROXY_HOPS)
+    request.state.client_ip = ip
+
+    if tier is not None and tier is not Tier.EA:
+        d = limiter.hit(f"ip:{ip}", cfg.RATE_LIMIT_IP_PER_MIN)
+        if not d.allowed:
+            return _rate_limited(request, d, "ip")
+    if tier is Tier.AUTH or tier is Tier.EA:
+        limit = cfg.RATE_LIMIT_AUTH_PER_MIN if tier is Tier.AUTH else cfg.EA_RATE_LIMIT_PER_MIN
+        d = limiter.hit(f"{tier.value}:{ip}", limit)
+        if not d.allowed:
+            return _rate_limited(request, d, tier.value)
+        request.state.ratelimit = d
+
+    identity: str | None = None
+    if auth.requires_credentials(request.method, path):
+        # Credential checks can hit Mongo (sync driver): keep them off the loop.
+        identity = await asyncio.to_thread(auth.authenticate, request.headers)
+        if identity is None:
+            log.info("unauthenticated request rejected",
+                     extra={"path": path, "method": request.method,
+                            "request_id": getattr(request.state, "request_id", None)})
+            return JSONResponse(status_code=401, content={
+                "error": "authentication required",
+                "requestId": getattr(request.state, "request_id", None)})
+
+    if tier is Tier.READ or tier is Tier.WRITE:
+        limit = (cfg.RATE_LIMIT_READ_PER_MIN if tier is Tier.READ
+                 else cfg.RATE_LIMIT_WRITE_PER_MIN)
+        d = limiter.hit(f"{tier.value}:{identity or ip}", limit)
+        if not d.allowed:
+            return _rate_limited(request, d, tier.value)
+        request.state.ratelimit = d
     return await call_next(request)
 
 
@@ -143,6 +196,10 @@ async def request_context(request: Request, call_next):
             headers={"x-request-id": rid},
         )
     response.headers["x-request-id"] = rid
+    rl: Decision | None = getattr(request.state, "ratelimit", None)
+    if rl is not None:
+        response.headers["x-ratelimit-limit"] = str(rl.limit)
+        response.headers["x-ratelimit-remaining"] = str(rl.remaining)
     response.headers["x-response-time-ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
     response.headers.setdefault("x-content-type-options", "nosniff")
     response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")

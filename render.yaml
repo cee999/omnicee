@@ -105,8 +105,12 @@ envVarGroups:
         value: production
       - key: LOG_LEVEL
         value: info
-      - key: API_RATE_LIMIT_PER_MIN
-        value: "120"
+      # Rate limits are per minute and tiered (read/write/auth/IP); defaults in
+      # config.py are tuned to the dashboard's measured ~105 req/min per tab.
+      # TRUSTED_PROXY_HOPS = reverse proxies in front of the service that
+      # append to X-Forwarded-For. Verify against live headers (DEPLOY.md).
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
       - key: CORS_ORIGIN
         value: ""
 

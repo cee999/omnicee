@@ -28,6 +28,7 @@ lives at `docs/ci.yml.example`. Activate with
 | d995f99 | Frontend repair + System-tab health panel | 6d7c8f1 left Python docstrings in `.js/.jsx` and a Socket.IO-incompatible client |
 | (this) | 15 blocking DB/Brevo calls moved off the event loop | Single loop hosts feeds + engine + sockets; one slow login froze live prices for up to 10 s |
 | 84167c0+ | Dead `/v1/*` routes, `BRAIN_SHARED_SECRET` and the vendored `.grok/` design-tool dump (4k+ lines of non-product code) removed | Nothing called them; they were attack surface and noise a buyer would have to read past |
+| (this) | Tiered rate limiting (`services/ratelimit.py`): READ 600/min and WRITE 60/min per identity, AUTH 10/min per IP, EA 300/min, 1800/min pre-auth IP flood guard; spoof-resistant client IP | The setting existed but nothing enforced it. One dashboard tab polls ~105 req/min, so the old 120 default would have locked users out; unauthenticated floods could also reach the Mongo session lookup |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -43,31 +44,26 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 
 ## Open findings (not fixed — in priority order)
 
-1. **Rate limiting absent.** `API_RATE_LIMIT_PER_MIN` is configured and never
-   enforced. Do NOT just enable 120/min per IP: the dashboard polls ~20
-   endpoints per refresh and would lock itself out. Measure real poll rate
-   first, exempt `/health`, key on session/IP behind Render's proxy
-   (`x-forwarded-for`).
-2. **Production config crash → silent 502.** `config.py::_production_requirements`
+1. **Production config crash → silent 502.** `config.py::_production_requirements`
    raises before uvicorn binds `$PORT` if `EA_SECRET` or `MONGODB_URI` is unset.
    Fail-fast is defensible (Render keeps the old deploy), but the symptom is
    opaque. *Owner decision:* keep, or boot degraded and show it on
    `/api/system-status` (EA routes already 503 without the secret; Mongo-less
    means no login).
-3. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
+2. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
    check). It streams the same data as public GETs, so it is consistent today,
    but must be gated if `PUBLIC_DASHBOARD_READ` is ever turned off.
-4. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
+3. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
    `render.yaml` does not set it — keep it that way; rely on sessions.
-5. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
+4. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
    Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
    contract; generate frontend types from it (§28).
-6. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+5. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
    `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
    lines. Split incrementally behind tests; do not rewrite.
-7. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+6. **No frontend tests** (Vitest / Playwright), no load or failure-injection
    tests (feed stops, Mongo down mid-request, malformed AI output).
-8. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+7. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
 
@@ -81,3 +77,21 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
   before pushing; never force-push.
 - Never paste a GitHub PAT into chat; use a short-lived fine-grained token and
   revoke it afterwards.
+
+## Rate limiting — how it works and what to verify live
+
+Tiers and keys: `services/ratelimit.py`, wired in `api/app.py::dashboard_auth`.
+Identity (READ/WRITE) is derived from the credential that *validated*
+(`AuthService.authenticate`), never from headers that merely accompanied it.
+
+**Verify `TRUSTED_PROXY_HOPS` against live traffic.** It is set to 1 (one proxy
+appending to `X-Forwarded-For`) but this was not observed on Render. If the real
+chain is longer, clients behind the same edge share a bucket (over-limiting,
+never a spoofing hole). Check by logging `request.state.client_ip` for a request
+from a known address and adjust `TRUSTED_PROXY_HOPS`.
+
+Before this change the OTP per-IP cap (20/hour in `AuthService.request_otp`) was
+fed `request.client.host`. Behind a reverse proxy that is normally the proxy's
+address, which would make that cap global rather than per user. It now receives
+the resolved client IP. (Inferred from uvicorn's default `--forwarded-allow-ips`,
+not observed live.)
