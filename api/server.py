@@ -483,6 +483,14 @@ async def record_outcome(request: Request, body: dict[str, Any]) -> dict[str, An
     if db is None:
         raise HTTPException(503, "persistence disabled")
     doc = await asyncio.to_thread(db.save_outcome, {"signalId": signal_id, "outcome": outcome})
+    engine = _engine(request)
+    if doc is not None and engine is not None:
+        try:
+            pnl_pct = float(body.get("pnlPct") or 0.0)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "pnlPct must be a number") from None
+        # pnlPct is optional; when absent only the streak/trade count move.
+        await asyncio.to_thread(engine.record_outcome, outcome, pnl_pct)
     return {"ok": doc is not None, "outcome": doc}
 
 
@@ -528,6 +536,7 @@ async def ea_balance(request: Request, body: dict[str, Any],
         raise HTTPException(422, "balance and equity must be numbers") from None
     if balance <= 0:
         raise HTTPException(422, "balance must be positive")
+    await asyncio.to_thread(engine.sync_balance, balance)
     engine.account_state = {
         "balance": balance, "equity": equity,
         "margin": body.get("margin"), "freeMargin": body.get("freeMargin"),

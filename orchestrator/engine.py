@@ -74,9 +74,21 @@ class Orchestrator:
         self.agents = build_agents()
         self.calibrator = Calibrator(min_samples=settings.CALIBRATION_MIN_SAMPLES)
         self.correlation = CorrelationFilter()
-        self.drawdown = DrawdownGuard()
+        self.drawdown = DrawdownGuard(
+            max_daily_loss_pct=settings.MAX_DAILY_LOSS_PCT,
+            max_drawdown_pct=settings.MAX_DRAWDOWN_PCT,
+            max_consec_loss=settings.MAX_CONSEC_LOSS,
+            max_trades_per_day=settings.MAX_TRADES_PER_DAY)
+        if db is not None and getattr(db, "enabled", False):
+            saved = db.load_risk_state()
+            if saved:
+                self.drawdown.load_dict(saved)
         self.session = SessionFilter(require_killzone=settings.REQUIRE_KILLZONE)
-        balance = settings.ACCOUNT_BALANCE or 10_000.0
+        # 0.0 means "unknown": sizing refuses until a real balance arrives
+        # (ACCOUNT_BALANCE env or the MT5 EA sync). Never invent a number.
+        balance = settings.ACCOUNT_BALANCE
+        if balance > 0:
+            self.drawdown.set_balance(balance)
         self.sizer = PositionSizer(balance, settings.RISK_PCT_PER_TRADE, drawdown=self.drawdown)
         self.ranker = OpportunityRanker()
         self.alerts = AlertDispatcher(settings, db)
@@ -89,9 +101,32 @@ class Orchestrator:
         self._running = False
         self._last_cycle_stats: dict[str, Any] = {}
         self._boot_ms = time.time() * 1000
-        self.consec_loss = 0
-        self.trades_today = 0
         self.trades_last_hour = 0
+
+    # -------------------------------------------------- risk state (live)
+    @property
+    def consec_loss(self) -> int:
+        return self.drawdown.consec_loss
+
+    @property
+    def trades_today(self) -> int:
+        return self.drawdown.trades_today
+
+    def sync_balance(self, balance: float) -> None:
+        """Real account balance from the EA: feeds sizing and drawdown."""
+        self.drawdown.set_balance(balance)
+        self.sizer.balance = balance
+        self._persist_risk_state()
+
+    def record_outcome(self, outcome: str, pnl_pct: float = 0.0) -> None:
+        """A closed trade (WIN|LOSS|BE) updates the circuit breaker."""
+        won = {"WIN": True, "LOSS": False}.get(outcome.upper())
+        self.drawdown.record(pnl_pct, won)
+        self._persist_risk_state()
+
+    def _persist_risk_state(self) -> None:
+        if self.db is not None and getattr(self.db, "enabled", False):
+            self.db.save_risk_state(self.drawdown.to_dict())
 
     # ------------------------------------------------------------------ loop
     async def run(self) -> None:
@@ -188,7 +223,14 @@ class Orchestrator:
         balance = float(st.get("balance") or 0.0)
         if balance <= 0:
             return AccountState()
-        return AccountState(balance=balance, known=True)
+        self.drawdown._roll_day()
+        return AccountState(
+            balance=balance, known=True,
+            daily_pnl_pct=self.drawdown.daily_pnl,
+            drawdown_pct=self.drawdown.drawdown_pct(),
+            consecutive_losses=self.drawdown.consec_loss,
+            trades_today=self.drawdown.trades_today,
+        )
 
     @staticmethod
     def _score_from_raw(raw: float) -> float:

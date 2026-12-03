@@ -329,6 +329,27 @@ class Database:
             log.exception("save_outcome failed")
             return None
 
+    def save_risk_state(self, state: dict[str, Any]) -> None:
+        """Persist circuit-breaker state so loss limits survive restarts."""
+        db = self._db()
+        if db is None:
+            return
+        try:
+            db.risk_state.update_one({"_id": "drawdown_guard"},
+                                     {"$set": {**state, "updatedAt": _now()}}, upsert=True)
+        except Exception:
+            log.exception("save_risk_state failed")
+
+    def load_risk_state(self) -> dict[str, Any] | None:
+        db = self._db()
+        if db is None:
+            return None
+        try:
+            return db.risk_state.find_one({"_id": "drawdown_guard"}, {"_id": 0, "updatedAt": 0})
+        except Exception:
+            log.exception("load_risk_state failed")
+            return None
+
     def get_outcomes(self, limit: int = 500) -> list[dict[str, Any]]:
         db = self._db()
         if db is None:

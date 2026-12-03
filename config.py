@@ -215,6 +215,11 @@ class Settings(BaseSettings):
                     "production requires these env vars to be set: "
                     + ", ".join(missing)
                 )
+            if self.EMAIL_AUTH_REQUIRED and self.OTP_PEPPER == "omnicee-local-dev-otp":
+                raise ValueError(
+                    "production requires OTP_PEPPER to be set to a private random value "
+                    "(the built-in default is public in the repo)"
+                )
             if self.BRAIN_SHARED_SECRET and len(self.BRAIN_SHARED_SECRET) < 24:
                 raise ValueError("BRAIN_SHARED_SECRET must be >= 24 characters")
         return self

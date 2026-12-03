@@ -144,15 +144,35 @@ class DrawdownGuard:
         self.balance = balance
         self.peak_balance = max(self.peak_balance, balance)
 
-    def record(self, pnl_pct: float, won: bool) -> None:
+    def record(self, pnl_pct: float, won: bool | None) -> None:
+        """Record a closed trade. `won=None` (break-even) counts as a trade but
+        leaves the loss streak untouched."""
         self._roll_day()
         self.daily_pnl += pnl_pct
         self.weekly_pnl += pnl_pct
         self.trades_today += 1
-        if won:
+        if won is True:
             self.consec_loss = 0
-        else:
+        elif won is False:
             self.consec_loss += 1
+        self._update_state()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"dailyPnl": self.daily_pnl, "weeklyPnl": self.weekly_pnl,
+                "tradesToday": self.trades_today, "consecLoss": self.consec_loss,
+                "peakBalance": self.peak_balance, "balance": self.balance,
+                "day": self._day}
+
+    def load_dict(self, d: dict[str, Any]) -> None:
+        """Restore state saved by `to_dict` (survives service restarts)."""
+        self.daily_pnl = float(d.get("dailyPnl", 0.0))
+        self.weekly_pnl = float(d.get("weeklyPnl", 0.0))
+        self.trades_today = int(d.get("tradesToday", 0))
+        self.consec_loss = int(d.get("consecLoss", 0))
+        self.peak_balance = float(d.get("peakBalance", 0.0))
+        self.balance = float(d.get("balance", 0.0))
+        self._day = int(d.get("day", self._day))
+        self._roll_day()
         self._update_state()
 
     def _roll_day(self) -> None:
@@ -279,6 +299,9 @@ class PositionSizer:
              session_mult: float = 1.0, atr: float | None = None) -> dict[str, Any]:
         if entry <= 0 or stop_loss <= 0 or entry == stop_loss:
             return {"approved": False, "reason": "invalid entry/stop geometry", "positionSize": 0}
+        if self.balance <= 0:
+            return {"approved": False, "reason": "account balance unknown — set ACCOUNT_BALANCE or sync the EA",
+                    "positionSize": 0}
         risk_pct = self.risk_pct
         if atr and entry:
             atr_pct = atr / entry
