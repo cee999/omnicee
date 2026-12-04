@@ -173,6 +173,13 @@ likely a live/deployment issue (Render free-tier cold start, a missing prod
 env var, unverified MongoDB Atlas connectivity — see the open infra items
 below) than a code regression. Needs live Render logs to actually diagnose.
 
+**2026-12-04 -- Ingress hardening.** Every mutating `/api` route now takes a typed body from
+`contracts/api_requests.py`. Fixed on the way: `/api/ea/prices` dropped every real EA tick (the EA sends
+`bid`/`ask`, the route read `price`), logout never revoked the server session, login errors were
+unreadable by the UI, `/api/outcomes` wrote before validating, and `NaN`/`inf` reached sizing. Also a
+weekly market calendar (`services/market_hours.py`) behind `/api/v1` `marketOpen`. See
+`docs/BLUEPRINT_STATUS.md` for the full list and the EA-bridge caveats. 438 tests green.
+
 **Update this section in the same commit as your code.** Documentation that
 lags the code is worse than no documentation.
 
