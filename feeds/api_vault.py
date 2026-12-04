@@ -59,7 +59,7 @@ CATALOG: list[dict[str, Any]] = [
      "envKey": None, "integrated": True, "note": "weekly file, 20min 429 backoff"},
     {"id": "fred", "name": "FRED (St. Louis Fed)", "category": "macro",
      "url": "https://api.stlouisfed.org", "auth": "api_key", "priority": 55,
-     "envKey": "FRED_API_KEY", "integrated": True, "note": "daily official FX fixings"},
+     "envKey": "FRED_API_KEY", "integrated": False, "note": "daily fixings are not live prices; not used as a price source"},
     {"id": "alpha-vantage", "name": "Alpha Vantage News Sentiment", "category": "sentiment",
      "url": "https://www.alphavantage.co", "auth": "api_key", "priority": 52,
      "envKey": "ALPHA_VANTAGE_API_KEY", "integrated": True, "note": "25/day free, 90min poll"},

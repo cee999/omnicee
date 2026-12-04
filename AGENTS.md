@@ -123,7 +123,7 @@ The brain starts with `confidence: null`. To make it real:
 1. The engine collects closed outcomes from Mongo: the raw score recorded on
    each signal, and whether it won (1) or lost (0).
 2. Isotonic regression fits score → win probability
-   (`POST /v1/calibration/fit` for external callers).
+   (`Calibrator.fit` in `ensemble/calibration.py`, refit by the engine).
 3. Below `CALIBRATION_MIN_SAMPLES` (default 80) it refuses to fit and says so
    in `/health`. This is correct. Do not lower it to make the UI look better.
 

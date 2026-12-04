@@ -38,9 +38,6 @@ class Settings(BaseSettings):
     SERVICE_NAME: str = "omnicee-brain"
 
     # ---- auth ----------------------------------------------------------
-    # Shared secret for internal /v1/* analysis endpoints. Optional: when the
-    # whole backend is one service these routes are loopback-only.
-    BRAIN_SHARED_SECRET: str = ""
     # Browser/API surface.
     APP_ACCESS_TOKEN: str = ""
     EA_SECRET: str = ""
@@ -50,8 +47,23 @@ class Settings(BaseSettings):
     PUBLIC_DASHBOARD_READ: bool = False
     EMAIL_AUTH_REQUIRED: bool = True
     CORS_ORIGIN: str = ""
-    API_RATE_LIMIT_PER_MIN: int = Field(default=120, ge=1)
+    # ---- rate limiting (requests per minute; see services/ratelimit.py) ----
+    # One open dashboard tab polls ~105 req/min, so READ must leave headroom for
+    # several tabs per user. WRITE/AUTH are the abuse-sensitive tiers and stay low.
+    RATE_LIMIT_ENABLED: bool = True  # emergency kill switch only
+    RATE_LIMIT_READ_PER_MIN: int = Field(default=600, ge=1)
+    RATE_LIMIT_WRITE_PER_MIN: int = Field(default=60, ge=1)
+    RATE_LIMIT_AUTH_PER_MIN: int = Field(default=10, ge=1)
+    # Pre-auth flood guard per IP, so unauthenticated floods cannot reach the
+    # session lookup (Mongo). Above READ so one NAT'd office is not starved.
+    RATE_LIMIT_IP_PER_MIN: int = Field(default=1800, ge=1)
     EA_RATE_LIMIT_PER_MIN: int = Field(default=300, ge=1)
+    # Per API key on /api/v1 (applied after the key is verified).
+    RATE_LIMIT_CLIENT_PER_MIN: int = Field(default=300, ge=1)
+    # Reverse proxies in front of this service that append to X-Forwarded-For.
+    # 0 = trust no header (use the socket peer). Wrong values only change which
+    # address is bucketed; they never open a spoofing hole (see client_ip).
+    TRUSTED_PROXY_HOPS: int = Field(default=1, ge=0, le=5)
 
     # ---- email OTP ------------------------------------------------------
     OTP_PEPPER: str = "omnicee-local-dev-otp"
@@ -218,8 +230,6 @@ class Settings(BaseSettings):
                     "production requires OTP_PEPPER to be set to a private random value "
                     "(the built-in default is public in the repo)"
                 )
-            if self.BRAIN_SHARED_SECRET and len(self.BRAIN_SHARED_SECRET) < 24:
-                raise ValueError("BRAIN_SHARED_SECRET must be >= 24 characters")
         return self
 
     # ---- derived ---------------------------------------------------------

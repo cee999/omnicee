@@ -54,7 +54,6 @@ from feeds.rest_pollers import (
     CalendarPoller,
     ExchangeRatePoller,
     FrankfurterPoller,
-    FredPoller,
     MarketInfoPoller,
     TradingViewPoller,
     YahooQuotePoller,
@@ -346,7 +345,7 @@ async def auth_email_request(request: Request, body: dict[str, Any]) -> dict[str
     cfg = _cfg(request)
     out = await asyncio.to_thread(  # Brevo HTTP call: up to 10s, must not stall the loop
         auth.request_otp, str(body.get("email", "")),
-        request.client.host if request.client else "unknown")
+        getattr(request.state, "client_ip", "unknown"))
     if out.get("status"):
         raise HTTPException(out.pop("status"), out.get("error", "rate limited"))
     if out.get("devCode") and cfg.NODE_ENV == "production" and not cfg.ALLOW_DEV_OTP:
@@ -779,8 +778,6 @@ async def start_backend(app) -> dict[str, Any]:
     spawn_feed(cot_feed)
     if myfxbook_feed.enabled:
         spawn_feed(myfxbook_feed)
-    if cfg.FRED_API_KEY:
-        spawn_feed(FredPoller(cfg.FRED_API_KEY, symbols, fm.on_price))
     if cfg.ALPHA_VANTAGE_API_KEY:
         spawn_feed(AlphaVantageSentiment(cfg.ALPHA_VANTAGE_API_KEY, emit))
 

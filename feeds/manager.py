@@ -23,6 +23,7 @@ from services.bus import EventBus
 from services.persist import Persist
 
 from .base import SOURCE_RANK, TF_MS
+from .quote_guard import QuoteGuard
 
 log = logging.getLogger(__name__)
 
@@ -96,6 +97,7 @@ class FeedManager:
         self.emit = emit
         self.store = CandleStore()
         self.persist = Persist(interval_ms=settings.CANDLE_PERSIST_INTERVAL_MS)
+        self.guard = QuoteGuard()
         self.stats: dict[str, Any] = {}
         self._last_market_emit: dict[str, float] = {}
         self._hold_price: dict[str, tuple[float, int, str]] = {}  # symbol -> (price, until_ms, source)
@@ -117,6 +119,17 @@ class FeedManager:
         # Source-priority with hold window: a lower-rank source cannot replace
         # a fresher higher-rank quote inside the hold period.
         if prev_rank > rank and (prev.get("atMs") or 0) + PRICE_HOLD_MS > now:
+            return
+        # Integrity gate: runs before the price AND every candle timeframe are
+        # written, because one bad tick permanently stretches a bar's high/low.
+        verdict = self.guard.check(symbol, price, source, ts_ms, prev, now_ms=now)
+        if not verdict.accept:
+            if verdict.should_log:
+                log.warning("tick rejected", extra={
+                    "symbol": symbol, "source": source, "reason": verdict.reason.value,  # type: ignore[union-attr]
+                    "price": price, "incumbent": prev.get("price"),
+                    "incumbent_source": prev.get("source"),
+                    "deviation_pct": verdict.deviation_pct})
             return
         row = {
             "symbol": symbol, "price": price,
@@ -205,7 +218,9 @@ class FeedManager:
                 "feedsDisconnected": sum(1 for f in feeds if not f["connected"]),
                 "staleSeriesCount": len(stale),
                 "checkedAt": int(now),
+                "quotesRejected": self.guard.total_rejected(),
             },
+            "quoteGuard": self.guard.snapshot(),
             "ok": all(f["connected"] for f in feeds) and not stale,
         }
 

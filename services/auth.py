@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 
 from config import Settings
+from services.ratelimit import fingerprint
 
 from .db import Database
 
@@ -44,7 +45,9 @@ PUBLIC_GET_PATHS = {
 # and therefore must not be gated by the dashboard policy:
 #   /api/auth/*  — request/verify/logout/me for the email-OTP login itself
 #   /api/ea/*    — MT5 Expert Advisor bridge, every route checks EA_SECRET
-AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/")
+#   /api/v1/*    — institutional API; the router's require_api_key dependency
+#                  authenticates every route (tests/test_api_v1.py enforces that)
+AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/", "/api/v1/")
 AUTH_EXEMPT_PATHS = frozenset({
     "/api/socket-health",
 })
@@ -204,7 +207,7 @@ class AuthService:
 
         Policy, ported from the Node `dashboardReadAuth`:
           * CORS preflight and everything outside /api (static dashboard,
-            /health, /docs, the /v1 brain routes with their own secret) is open.
+            /health, /docs) is open.
           * The login flow and the EA bridge carry their own credentials.
           * GETs on PUBLIC_GET_PATHS are open iff PUBLIC_DASHBOARD_READ.
           * Everything else — every mutation, every non-listed read — needs a
@@ -224,13 +227,28 @@ class AuthService:
             and path in PUBLIC_GET_PATHS
         )
 
-    def has_valid_credentials(self, headers: Mapping[str, str]) -> bool:
-        """Check app token, then email session. May hit
-        Mongo (session lookup) — call it off the event loop."""
-        if self.check_app_token(headers.get("x-app-token")):
-            return True
+    def authenticate(self, headers: Mapping[str, str]) -> str | None:
+        """Validate the request's credential. Returns a stable identity key
+        (a hash, safe to log) for the credential that *actually validated*, or
+        None when there is none.
+
+        The key is derived from what validated, never from headers that merely
+        accompanied it: otherwise a caller holding one valid session could mint
+        a fresh rate-limit bucket per request by varying a junk header. Session
+        identities key on the user's email, so several devices share one bucket.
+        May hit Mongo (session lookup) — call it off the event loop.
+        """
+        app_token = headers.get("x-app-token")
+        if self.check_app_token(app_token):
+            return fingerprint(f"app:{app_token}")
         auth_header = headers.get("authorization") or ""
         bearer = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else None
         if bearer and self.check_app_token(bearer):
-            return True
-        return bool(self.session_email(headers.get("x-session-token") or bearer))
+            return fingerprint(f"app:{bearer}")
+        email = self.session_email(headers.get("x-session-token") or bearer)
+        return fingerprint(f"session:{email}") if email else None
+
+    def has_valid_credentials(self, headers: Mapping[str, str]) -> bool:
+        """Boolean form of authenticate(). May hit Mongo — call off the loop."""
+        return self.authenticate(headers) is not None
+

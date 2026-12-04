@@ -27,12 +27,16 @@ lives at `docs/ci.yml.example`. Activate with
 | 013c14d | Startup validator in background, shares the app's DB | Reports config problems without blocking boot or opening a 2nd Mongo pool |
 | d995f99 | Frontend repair + System-tab health panel | 6d7c8f1 left Python docstrings in `.js/.jsx` and a Socket.IO-incompatible client |
 | (this) | 15 blocking DB/Brevo calls moved off the event loop | Single loop hosts feeds + engine + sockets; one slow login froze live prices for up to 10 s |
+| 84167c0+ | Dead `/v1/*` routes, `BRAIN_SHARED_SECRET` and the vendored `.grok/` design-tool dump (4k+ lines of non-product code) removed | Nothing called them; they were attack surface and noise a buyer would have to read past |
+| (this) | Tiered rate limiting (`services/ratelimit.py`): READ 600/min and WRITE 60/min per identity, AUTH 10/min per IP, EA 300/min, 1800/min pre-auth IP flood guard; spoof-resistant client IP | The setting existed but nothing enforced it. One dashboard tab polls ~105 req/min, so the old 120 default would have locked users out; unauthenticated floods could also reach the Mongo session lookup |
+| (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
+| (this) | Quote-integrity guard (`feeds/quote_guard.py`) in front of price + candle writes; Yahoo now supplies the quote's own market time; Finnhub no longer maps USOIL to the USO ETF; broken FRED poller removed | Slow daily rates could overwrite a live price and stretch candle highs/lows; a closed market's last close was stamped "now"; an ETF could replace crude oil; FRED raised TypeError on every poll (its `asOf`/`mode` kwargs are not accepted by `on_price`) |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
 
 `services/auth.py::AuthService.requires_credentials`, enforced in `api/app.py::dashboard_auth`.
-Fails closed. Open: static dashboard, `/health`, `/docs`, `/v1/*` (own secret),
+Fails closed. Open: static dashboard, `/health`, `/docs`,
 `/api/auth/*` (login), `/api/ea/*` (EA secret), `/api/telegram-user` (signed
 initData), and GETs in `PUBLIC_GET_PATHS` while `PUBLIC_DASHBOARD_READ=true`.
 Everything else needs `x-app-token`, an email-session Bearer/`x-session-token`,
@@ -42,34 +46,26 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 
 ## Open findings (not fixed — in priority order)
 
-1. **Rate limiting absent.** `API_RATE_LIMIT_PER_MIN` is configured and never
-   enforced. Do NOT just enable 120/min per IP: the dashboard polls ~20
-   endpoints per refresh and would lock itself out. Measure real poll rate
-   first, exempt `/health`, key on session/IP behind Render's proxy
-   (`x-forwarded-for`).
-2. **Production config crash → silent 502.** `config.py::_production_requirements`
+1. **Production config crash → silent 502.** `config.py::_production_requirements`
    raises before uvicorn binds `$PORT` if `EA_SECRET` or `MONGODB_URI` is unset.
    Fail-fast is defensible (Render keeps the old deploy), but the symptom is
    opaque. *Owner decision:* keep, or boot degraded and show it on
    `/api/system-status` (EA routes already 503 without the secret; Mongo-less
    means no login).
-3. **Dead `/v1/analyze`, `/v1/calibration/fit`, `/v1/agents` + `BRAIN_SHARED_SECRET`**
-   (leftover from the Node/Python split). Safe to delete together with their
-   tests in `tests/test_api.py`. *Owner decision pending.*
-4. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
+2. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
    check). It streams the same data as public GETs, so it is consistent today,
    but must be gated if `PUBLIC_DASHBOARD_READ` is ever turned off.
-5. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
+3. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
    `render.yaml` does not set it — keep it that way; rely on sessions.
-6. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
+4. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
    Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
    contract; generate frontend types from it (§28).
-7. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+5. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
    `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
    lines. Split incrementally behind tests; do not rewrite.
-8. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+6. **No frontend tests** (Vitest / Playwright), no load or failure-injection
    tests (feed stops, Mongo down mid-request, malformed AI output).
-9. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+7. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
 
@@ -83,3 +79,51 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
   before pushing; never force-push.
 - Never paste a GitHub PAT into chat; use a short-lived fine-grained token and
   revoke it afterwards.
+
+## Rate limiting — how it works and what to verify live
+
+Tiers and keys: `services/ratelimit.py`, wired in `api/app.py::dashboard_auth`.
+Identity (READ/WRITE) is derived from the credential that *validated*
+(`AuthService.authenticate`), never from headers that merely accompanied it.
+
+**Verify `TRUSTED_PROXY_HOPS` against live traffic.** It is set to 1 (one proxy
+appending to `X-Forwarded-For`) but this was not observed on Render. If the real
+chain is longer, clients behind the same edge share a bucket (over-limiting,
+never a spoofing hole). Check by logging `request.state.client_ip` for a request
+from a known address and adjust `TRUSTED_PROXY_HOPS`.
+
+Before this change the OTP per-IP cap (20/hour in `AuthService.request_otp`) was
+fed `request.client.host`. Behind a reverse proxy that is normally the proxy's
+address, which would make that cap global rather than per user. It now receives
+the resolved client IP. (Inferred from uvicorn's default `--forwarded-allow-ips`,
+not observed live.)
+
+## /api/v1 — known limits (be honest with a buyer)
+
+* Key creation/verification was tested against an in-memory store, **not a live
+  MongoDB**. First step after deploy: create a key via `/api/admin/api-keys`,
+  call `/api/v1/status` with it, then revoke it.
+* Signals live in Mongo with a TTL (`signal_ttl_days`), so `/signals` is a recent
+  window, not an archive. A track-record/backtest endpoint needs a longer-lived store.
+* Polling API only. A push stream (WebSocket/SSE per key) is not built.
+* `confidence` stays `null` until the calibrator has enough closed outcomes.
+
+## Price integrity — what is and is not guaranteed
+
+Guaranteed (tested): a tick never becomes the price or enters a candle if (1) its
+own market time is older than 5 min or in the future, (2) it comes from a
+reference-rate source while a live quote is under 2 min old, or (3) the price
+source *changes* and the new price disagrees with the fresh incumbent by more than
+the asset tolerance (FX/metals 0.5 %, crypto/oil/ETF 1.5 %). Rejections are counted
+per symbol/source/reason in `/api/health` -> `quoteGuard`.
+
+Not guaranteed (be upfront with a buyer):
+* TradingView, ExchangeRate and Frankfurter report *arrival* time, not market
+  time, so on a closed market their last value can still look fresh. Fixing this
+  properly needs a per-asset-class market calendar (FX/metals/oil closed at the
+  weekend, crypto 24/7, UUP US hours) so the API can say `market_closed`.
+* Same-source single-tick outliers are deliberately not filtered (a real flash
+  move must not be suppressed).
+* None of this has been observed against the real providers: the build
+  environment cannot reach them. First check after deploy: `/api/health` ->
+  `quoteGuard.detail` should be small, and `/api/v1/market` mostly `live`.
