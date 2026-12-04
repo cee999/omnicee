@@ -31,6 +31,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Tiered rate limiting (`services/ratelimit.py`): READ 600/min and WRITE 60/min per identity, AUTH 10/min per IP, EA 300/min, 1800/min pre-auth IP flood guard; spoof-resistant client IP | The setting existed but nothing enforced it. One dashboard tab polls ~105 req/min, so the old 120 default would have locked users out; unauthenticated floods could also reach the Mongo session lookup |
 | (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
 | (this) | Quote-integrity guard (`feeds/quote_guard.py`) in front of price + candle writes; Yahoo now supplies the quote's own market time; Finnhub no longer maps USOIL to the USO ETF; broken FRED poller removed | Slow daily rates could overwrite a live price and stretch candle highs/lows; a closed market's last close was stamped "now"; an ETF could replace crude oil; FRED raised TypeError on every poll (its `asOf`/`mode` kwargs are not accepted by `on_price`) |
+| (this) | Feed resilience: Binance no-tick watchdog, jittered exponential reconnect (`Backoff`, reset on a real tick), Deriv watchdog window reset per connection, crashed feed tasks restarted by `supervise()` | A silent half-open Binance socket never reconnected; Deriv carried the last connection's tick time over and could reconnect-loop; a feed task killed by an unexpected exception stayed dead silently; Binance retried every 3 s forever even with no Binance symbols configured |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -127,3 +128,10 @@ Not guaranteed (be upfront with a buyer):
 * None of this has been observed against the real providers: the build
   environment cannot reach them. First check after deploy: `/api/health` ->
   `quoteGuard.detail` should be small, and `/api/v1/market` mostly `live`.
+
+## Feed resilience — notes
+* Binance restricts some regions. If the host's region is blocked, the Binance feed
+  will back off (up to 60 s between tries) and BTC/ETH come from Deriv/Yahoo instead.
+  Check `/api/health` -> `feeds` after deploy; this was not observed live.
+* Finnhub has no no-tick watchdog on purpose: equities legitimately go silent
+  outside US hours and silence there is not evidence of a dead socket.

@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 
 import websockets
 
-from .base import FeedStats, to_ms
+from .base import Backoff, FeedStats, to_ms
 
 log = logging.getLogger(__name__)
 
@@ -31,53 +31,80 @@ DERIV_TF_COUNT = {"M5": 500, "M15": 500, "H1": 500, "H4": 500, "D1": 500}
 class BinanceFeed:
     name = "binance"
 
-    def __init__(self, symbols: list[str], on_price: Any) -> None:
+    def __init__(self, symbols: list[str], on_price: Any, *, url: str | None = None,
+                 no_tick_timeout_s: float = 30.0, backoff: Backoff | None = None) -> None:
         self.symbols = [s for s in symbols if s in BINANCE_MAP]
         self.on_price = on_price
         self.stats = FeedStats(self.name, self.symbols, poll_ms=0)
         self.enabled = bool(self.symbols)
+        self._url = url
+        self._no_tick_timeout_s = no_tick_timeout_s
+        self._backoff = backoff or Backoff(initial=1.0, cap=60.0)
+
+    def _stream_url(self) -> str:
+        if self._url:
+            return self._url
+        streams = "/".join(f"{BINANCE_MAP[s]}@trade" for s in self.symbols)
+        return f"wss://stream.binance.com:9443/stream?streams={streams}"
 
     async def run(self) -> None:
-        streams = "/".join(f"{BINANCE_MAP[s]}@trade" for s in self.symbols)
-        url = f"wss://stream.binance.com:9443/stream?streams={streams}"
+        if not self.enabled:  # no Binance-tradable symbols configured: nothing to stream
+            return
+        url = self._stream_url()
         while True:
             try:
                 async with websockets.connect(url, open_timeout=15) as ws:
                     log.info("binance connected")
-                    async for raw in ws:
+                    while True:
+                        # A trade stream for BTC/ETH ticks many times a second. Silence
+                        # means a half-open connection, so reconnect rather than wait forever.
                         try:
-                            d = json.loads(raw)
-                        except (ValueError, TypeError):
-                            continue
-                        d = d.get("data") or d
-                        if d.get("e") != "trade":
-                            continue
-                        price = d.get("p")
-                        try:
-                            price = float(price)
-                        except (TypeError, ValueError):
-                            continue
-                        if price <= 0 or price != price:
-                            continue
-                        sym = str(d.get("s", "")).upper()
-                        omni = sym if sym in BINANCE_MAP else next(
-                            (k for k, v in BINANCE_MAP.items() if v == sym.lower()), None)
-                        if not omni:
-                            continue
-                        ts = to_ms(d.get("T")) or int(time.time() * 1000)
-                        self.stats.mark_ok()
-                        await self.on_price(omni, price, self.name, bid=price, ask=price, ts_ms=ts)
+                            raw = await asyncio.wait_for(ws.recv(), timeout=self._no_tick_timeout_s)
+                        except TimeoutError:
+                            self.stats.mark_error(f"no tick for {self._no_tick_timeout_s:.0f}s")
+                            break
+                        if await self._handle(raw):
+                            self._backoff.reset()  # proof of life, not just a connect
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 self.stats.mark_error(exc)
-            await asyncio.sleep(3)
+            await asyncio.sleep(self._backoff.next())
+
+    async def _handle(self, raw: Any) -> bool:
+        """Process one frame. True if it carried a valid price."""
+        try:
+            d = json.loads(raw)
+        except (ValueError, TypeError):
+            return False
+        if not isinstance(d, dict):
+            return False
+        d = d.get("data") or d
+        if not isinstance(d, dict) or d.get("e") != "trade":
+            return False
+        try:
+            price = float(d.get("p"))
+        except (TypeError, ValueError):
+            return False
+        if price <= 0 or price != price:
+            return False
+        sym = str(d.get("s", "")).upper()
+        omni = sym if sym in BINANCE_MAP else next(
+            (k for k, v in BINANCE_MAP.items() if v == sym.lower()), None)
+        if not omni:
+            return False
+        ts = to_ms(d.get("T")) or int(time.time() * 1000)
+        self.stats.mark_ok()
+        await self.on_price(omni, price, self.name, bid=price, ask=price, ts_ms=ts)
+        return True
 
 
 class DerivFeed:
     name = "deriv"
 
-    def __init__(self, app_id: str, symbols: list[str], on_price: Any, on_candles: Any) -> None:
+    def __init__(self, app_id: str, symbols: list[str], on_price: Any, on_candles: Any, *,
+                 urls: list[str] | None = None, no_tick_timeout_s: float = 25.0,
+                 backoff: Backoff | None = None) -> None:
         self.app_id = app_id or "1089"
         self.map = {}
         for s in symbols:
@@ -90,8 +117,10 @@ class DerivFeed:
         self.on_candles = on_candles
         self.stats = FeedStats(self.name, self.symbols, poll_ms=0)
         self.enabled = bool(self.symbols)
-        self._urls = [f"wss://ws.derivws.com/websockets/v3?app_id={self.app_id}",
-                      f"wss://ws.binaryws.com/websockets/v3?app_id={self.app_id}"]
+        self._urls = urls or [f"wss://ws.derivws.com/websockets/v3?app_id={self.app_id}",
+                              f"wss://ws.binaryws.com/websockets/v3?app_id={self.app_id}"]
+        self._no_tick_timeout_s = no_tick_timeout_s
+        self._backoff = backoff or Backoff(initial=2.0, cap=30.0)
         self._url_idx = 0
         self._last_quote: dict[str, float] = {}
         self._last_tick_ms = 0.0
@@ -109,6 +138,10 @@ class DerivFeed:
             try:
                 async with websockets.connect(self._next_url(), open_timeout=15) as ws:
                     log.info("deriv connected")
+                    # Fresh watchdog window per connection. Carrying the previous
+                    # connection's last-tick time over made the very first idle
+                    # second look like a 25 s outage and caused reconnect loops.
+                    self._last_tick_ms = time.time() * 1000
                     for sym in self.symbols:
                         await ws.send(json.dumps({"ticks": self.map[sym], "subscribe": 1}))
                     for tf in ("M5", "M15", "H1", "H4", "D1"):
@@ -133,18 +166,22 @@ class DerivFeed:
                         try:
                             raw = await asyncio.wait_for(ws.recv(), timeout=1.0)
                         except TimeoutError:
-                            if self._last_tick_ms and now * 1000 - self._last_tick_ms > 25_000:
-                                log.warning("deriv watchdog: no tick for 25s, reconnecting")
+                            if now * 1000 - self._last_tick_ms > self._no_tick_timeout_s * 1000:
+                                log.warning("deriv watchdog: no tick for %.0fs, reconnecting",
+                                            self._no_tick_timeout_s)
+                                self.stats.mark_error("no tick")
                                 break
                             continue
-                        await self._handle(json.loads(raw) if raw else {})
+                        if await self._handle(json.loads(raw) if raw else {}):
+                            self._backoff.reset()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 self.stats.mark_error(exc)
-            await asyncio.sleep(2)
+            await asyncio.sleep(self._backoff.next())
 
-    async def _handle(self, d: dict[str, Any]) -> None:
+    async def _handle(self, d: dict[str, Any]) -> bool:
+        """Process one message. True if it carried a valid tick."""
         if d.get("msg_type") == "tick" and isinstance(d.get("tick"), dict):
             tick = d["tick"]
             sym = next((k for k, v in self.map.items() if v == tick.get("symbol")), None)
@@ -152,9 +189,9 @@ class DerivFeed:
             try:
                 price = float(price)
             except (TypeError, ValueError):
-                return
+                return False
             if not sym or price <= 0 or price != price:
-                return
+                return False
             self._last_tick_ms = time.time() * 1000
             prev = self._last_quote.get(sym)
             change = ((price - prev) / prev * 100) if prev else None
@@ -162,6 +199,7 @@ class DerivFeed:
             self.stats.mark_ok()
             ts = to_ms(tick.get("epoch")) or int(time.time() * 1000)
             await self.on_price(sym, price, self.name, bid=price, ask=price, change=change, ts_ms=ts)
+            return True
         elif d.get("msg_type") == "candles" and isinstance(d.get("candles"), list):
             pt = (d.get("echo_req") or {}).get("passthrough") or {}
             sym, tf = pt.get("omni"), pt.get("tf")
@@ -176,6 +214,7 @@ class DerivFeed:
                         continue
                 self.stats.mark_ok()
                 await self.on_candles(sym, tf, rows, self.name)
+        return False
 
 
 class FinnhubWS:
