@@ -184,7 +184,10 @@ class FinnhubWS:
     FOREX_MAP: ClassVar[dict[str, str]] = {"XAUUSD": "OANDA:XAU_USD", "EURUSD": "OANDA:EUR_USD", "GBPUSD": "OANDA:GBP_USD",
                                            "USDJPY": "OANDA:USD_JPY", "AUDUSD": "OANDA:AUD_USD", "USDCAD": "OANDA:USD_CAD",
                                            "NZDUSD": "OANDA:NZD_USD", "USDCHF": "OANDA:USD_CHF"}
-    EQUITY_MAP: ClassVar[dict[str, str]] = {"UUP": "UUP", "USOIL": "USO"}
+    # UUP is the instrument we quote. USOIL is deliberately NOT mapped to the USO
+    # ETF: that is a different instrument with its own price, and with a higher
+    # source rank than the crude-oil feeds it would have overwritten them.
+    EQUITY_MAP: ClassVar[dict[str, str]] = {"UUP": "UUP"}
 
     def __init__(self, api_key: str, symbols: list[str], on_price: Any) -> None:
         self.api_key = (api_key or "").strip()

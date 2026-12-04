@@ -30,6 +30,7 @@ lives at `docs/ci.yml.example`. Activate with
 | 84167c0+ | Dead `/v1/*` routes, `BRAIN_SHARED_SECRET` and the vendored `.grok/` design-tool dump (4k+ lines of non-product code) removed | Nothing called them; they were attack surface and noise a buyer would have to read past |
 | (this) | Tiered rate limiting (`services/ratelimit.py`): READ 600/min and WRITE 60/min per identity, AUTH 10/min per IP, EA 300/min, 1800/min pre-auth IP flood guard; spoof-resistant client IP | The setting existed but nothing enforced it. One dashboard tab polls ~105 req/min, so the old 120 default would have locked users out; unauthenticated floods could also reach the Mongo session lookup |
 | (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
+| (this) | Quote-integrity guard (`feeds/quote_guard.py`) in front of price + candle writes; Yahoo now supplies the quote's own market time; Finnhub no longer maps USOIL to the USO ETF; broken FRED poller removed | Slow daily rates could overwrite a live price and stretch candle highs/lows; a closed market's last close was stamped "now"; an ETF could replace crude oil; FRED raised TypeError on every poll (its `asOf`/`mode` kwargs are not accepted by `on_price`) |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -106,3 +107,23 @@ not observed live.)
   window, not an archive. A track-record/backtest endpoint needs a longer-lived store.
 * Polling API only. A push stream (WebSocket/SSE per key) is not built.
 * `confidence` stays `null` until the calibrator has enough closed outcomes.
+
+## Price integrity — what is and is not guaranteed
+
+Guaranteed (tested): a tick never becomes the price or enters a candle if (1) its
+own market time is older than 5 min or in the future, (2) it comes from a
+reference-rate source while a live quote is under 2 min old, or (3) the price
+source *changes* and the new price disagrees with the fresh incumbent by more than
+the asset tolerance (FX/metals 0.5 %, crypto/oil/ETF 1.5 %). Rejections are counted
+per symbol/source/reason in `/api/health` -> `quoteGuard`.
+
+Not guaranteed (be upfront with a buyer):
+* TradingView, ExchangeRate and Frankfurter report *arrival* time, not market
+  time, so on a closed market their last value can still look fresh. Fixing this
+  properly needs a per-asset-class market calendar (FX/metals/oil closed at the
+  weekend, crypto 24/7, UUP US hours) so the API can say `market_closed`.
+* Same-source single-tick outliers are deliberately not filtered (a real flash
+  move must not be suppressed).
+* None of this has been observed against the real providers: the build
+  environment cannot reach them. First check after deploy: `/api/health` ->
+  `quoteGuard.detail` should be small, and `/api/v1/market` mostly `live`.

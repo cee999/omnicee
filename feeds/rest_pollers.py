@@ -68,10 +68,17 @@ class YahooQuotePoller(RestPoller):
                 prev = meta.get("chartPreviousClose") or meta.get("previousClose")
                 price = float(price) if price is not None else None
                 if price and price > 0:
+                    # Yahoo reports the quote's own market time. Without it we cannot
+                    # tell a live price from a closed market's last close, so skip
+                    # rather than stamp it "now". The guard drops it when it is old.
+                    market_ms = to_ms(meta.get("regularMarketTime"))
+                    if market_ms is None:
+                        raise RuntimeError(f"yahoo quote for {sym} has no market timestamp")
                     change = _pct(price, float(prev)) if prev else None
                     ok_any = True
                     self.stats.mark_ok()
-                    await self.on_price(sym, price, self.name, bid=price, ask=price, change=change)
+                    await self.on_price(sym, price, self.name, bid=price, ask=price,
+                                        change=change, ts_ms=market_ms)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -401,45 +408,6 @@ class AlphaVantageSentiment(RestPoller):
         if label != self._last_label:
             self._last_label = label
             await self.on_sentiment({**payload, "kind": "sentiment_shift"})
-
-
-class FredPoller(RestPoller):
-    name = "fred"
-    SERIES: ClassVar[dict[str, tuple[str, bool]]] = {"EURUSD": ("DEXUSEU", False), "GBPUSD": ("DEXUSUK", False), "USDJPY": ("DEXJPUS", False)}
-
-    def __init__(self, api_key: str, symbols: list[str], on_price: Any) -> None:
-        super().__init__(30 * 60_000)
-        self.api_key = (api_key or "").strip()
-        self.symbols = [s for s in symbols if s in self.SERIES and self.api_key]
-        self.stats.symbols = self.symbols
-        self.on_price = on_price
-        self.enabled = bool(self.symbols)
-
-    async def poll(self) -> None:
-        for sym in self.symbols:
-            series_id, invert = self.SERIES[sym]
-            try:
-                d = await fetch_json(
-                    f"https://api.stlouisfed.org/fred/series/observations?series_id={series_id}&api_key={self.api_key}&file_type=json&sort_order=desc&limit=5",
-                    timeout=15)
-                rows = d.get("observations") or []
-                for row in rows:
-                    val = row.get("value")
-                    if val in (None, "."):
-                        continue
-                    price = float(val)
-                    if invert:
-                        price = 1.0 / price
-                    if price > 0:
-                        self.stats.mark_ok()
-                        await self.on_price(sym, price, self.name, asOf=row.get("date"), mode="daily")
-                        break
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                self.stats.mark_error(exc)
-                return
-            await asyncio.sleep(0.3)
 
 
 def now_ms() -> int:

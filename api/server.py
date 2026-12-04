@@ -54,7 +54,6 @@ from feeds.rest_pollers import (
     CalendarPoller,
     ExchangeRatePoller,
     FrankfurterPoller,
-    FredPoller,
     MarketInfoPoller,
     TradingViewPoller,
     YahooQuotePoller,
@@ -779,8 +778,6 @@ async def start_backend(app) -> dict[str, Any]:
     spawn_feed(cot_feed)
     if myfxbook_feed.enabled:
         spawn_feed(myfxbook_feed)
-    if cfg.FRED_API_KEY:
-        spawn_feed(FredPoller(cfg.FRED_API_KEY, symbols, fm.on_price))
     if cfg.ALPHA_VANTAGE_API_KEY:
         spawn_feed(AlphaVantageSentiment(cfg.ALPHA_VANTAGE_API_KEY, emit))
 
