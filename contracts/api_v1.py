@@ -109,6 +109,15 @@ class QuoteV1(_Model):
     source: str | None = None
     received_at: int | None = Field(default=None, description="Unix ms the tick reached this server")
     age_ms: int | None = Field(default=None, description="Server-computed age at response time")
+    market_open: bool | None = Field(
+        default=None,
+        description="Weekly-calendar state of the instrument's market (null = instrument not "
+                    "recognised). Holidays and the daily maintenance break are not modelled.")
+    closure_explains_age: bool = Field(
+        default=False,
+        description="True only when the quote is not live AND the market is closed AND the last "
+                    "tick arrived up to the closure. False for a quote that went quiet while "
+                    "the market was open, which is a feed problem.")
 
 
 class MarketResponse(_Model):
@@ -128,6 +137,10 @@ class StatusResponse(_Model):
     signal_store_available: bool | None = None
     symbols_total: int
     symbols_live: int
+    symbols_stale_unexplained: int = Field(
+        default=0,
+        description="Symbols that are not live and are NOT explained by a market closure. "
+                    "Alert on this, not on symbolsLive, which dips every weekend.")
     max_price_age_ms: int
 
 

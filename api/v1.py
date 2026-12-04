@@ -150,12 +150,15 @@ async def status(request: Request) -> StatusResponse:
     fm = getattr(request.app.state, "feed_manager", None)
     now = int(time.time() * 1000)
     rows: dict[str, Any] = fm.snapshot_rows() if fm else {}
-    live = sum(1 for s in cfg.symbols
-               if map_quote(s, rows.get(s), now, cfg.MAX_PRICE_AGE_MS).status is QuoteStatus.LIVE)
+    quotes = [map_quote(s, rows.get(s), now, cfg.MAX_PRICE_AGE_MS) for s in cfg.symbols]
+    live = sum(1 for q in quotes if q.status is QuoteStatus.LIVE)
+    unexplained = sum(1 for q in quotes
+                      if q.status is not QuoteStatus.LIVE and not q.closure_explains_age)
     reachable, _ = await asyncio.to_thread(request.app.state.db.get_signals_checked, None, 1, None)
     return StatusResponse(
         generated_at=now,
         engine_running=bool(engine._running) if engine is not None else None,
         signal_store_available=reachable,
         symbols_total=len(cfg.symbols), symbols_live=live,
+        symbols_stale_unexplained=unexplained,
         max_price_age_ms=cfg.MAX_PRICE_AGE_MS)

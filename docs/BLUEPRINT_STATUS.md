@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 106 tests at last update
+ruff check . && python -m pytest -q            # 356 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -32,6 +32,8 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
 | (this) | Quote-integrity guard (`feeds/quote_guard.py`) in front of price + candle writes; Yahoo now supplies the quote's own market time; Finnhub no longer maps USOIL to the USO ETF; broken FRED poller removed | Slow daily rates could overwrite a live price and stretch candle highs/lows; a closed market's last close was stamped "now"; an ETF could replace crude oil; FRED raised TypeError on every poll (its `asOf`/`mode` kwargs are not accepted by `on_price`) |
 | (this) | Feed resilience: Binance no-tick watchdog, jittered exponential reconnect (`Backoff`, reset on a real tick), Deriv watchdog window reset per connection, crashed feed tasks restarted by `supervise()` | A silent half-open Binance socket never reconnected; Deriv carried the last connection's tick time over and could reconnect-loop; a feed task killed by an unexpected exception stayed dead silently; Binance retried every 3 s forever even with no Binance symbols configured |
+| (this) | Weekly market calendar (`services/market_hours.py`): `/api/v1` quotes gain `marketOpen` + `closureExplainsAge`, `/status` gains `symbolsStaleUnexplained` (all additive) | A closed market and a dead feed both read `stale`. A closure now explains a gap only if the feed was alive up to the close; holidays and the daily break are deliberately not modelled |
+| (this) | Socket.IO connect gate covered by tests; socket state wired in `lifespan` instead of only inside `start_backend`; refusals use `socketio.exceptions.ConnectionRefusedError` | The gate (same policy as REST: open only with `PUBLIC_DASHBOARD_READ`, else app token or session via the client `auth` payload) already existed but was untested, and in engine-less mode (`DISABLE_ENGINE=1`) every socket was refused as "service starting" because the state it reads was never set. Verified end to end with a real client: no/bad token refused, good token connects and receives `engine_ready: false` |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -53,20 +55,17 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    opaque. *Owner decision:* keep, or boot degraded and show it on
    `/api/system-status` (EA routes already 503 without the secret; Mongo-less
    means no login).
-2. **Socket.IO is unauthenticated** (`cors_allowed_origins="*"`, no connect
-   check). It streams the same data as public GETs, so it is consistent today,
-   but must be gated if `PUBLIC_DASHBOARD_READ` is ever turned off.
-3. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
+2. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
    `render.yaml` does not set it — keep it that way; rely on sessions.
-4. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
+3. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
    Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
    contract; generate frontend types from it (§28).
-5. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+4. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
    `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
    lines. Split incrementally behind tests; do not rewrite.
-6. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+5. **No frontend tests** (Vitest / Playwright), no load or failure-injection
    tests (feed stops, Mongo down mid-request, malformed AI output).
-7. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+6. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
 
@@ -120,9 +119,9 @@ per symbol/source/reason in `/api/health` -> `quoteGuard`.
 
 Not guaranteed (be upfront with a buyer):
 * TradingView, ExchangeRate and Frankfurter report *arrival* time, not market
-  time, so on a closed market their last value can still look fresh. Fixing this
-  properly needs a per-asset-class market calendar (FX/metals/oil closed at the
-  weekend, crypto 24/7, UUP US hours) so the API can say `market_closed`.
+  time, so on a closed market their last value can still look fresh. The weekly
+  calendar now labels the weekend, but it does not stop these sources writing a
+  price while closed (UUP/US-hours and holidays are not covered).
 * Same-source single-tick outliers are deliberately not filtered (a real flash
   move must not be suppressed).
 * None of this has been observed against the real providers: the build

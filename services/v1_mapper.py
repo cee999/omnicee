@@ -22,6 +22,7 @@ from contracts.api_v1 import (
     SignalV1,
     TargetV1,
 )
+from services.market_hours import closure_explains_age, is_open
 
 _SIDES = {"LONG": Side.LONG, "BUY": Side.LONG, "SHORT": Side.SHORT, "SELL": Side.SHORT}
 _DIRECTIONS = {"LONG", "SHORT", "FLAT"}
@@ -184,8 +185,9 @@ def map_quote(symbol: str, row: Mapping[str, Any] | None, now_ms: int,
     """A quote is LIVE only if it has a valid price *and* a known, fresh arrival
     time. An unknown age is reported STALE, never LIVE."""
     price = _price(row.get("price")) if row is not None else None
+    market_open = is_open(symbol, now_ms)
     if row is None or price is None:
-        return QuoteV1(symbol=symbol, status=QuoteStatus.NO_DATA)
+        return QuoteV1(symbol=symbol, status=QuoteStatus.NO_DATA, market_open=market_open)
     received = _ms(row.get("atMs"))
     age = max(0, now_ms - received) if received is not None else None
     live = age is not None and age <= max_age_ms
@@ -193,6 +195,9 @@ def map_quote(symbol: str, row: Mapping[str, Any] | None, now_ms: int,
     return QuoteV1(
         symbol=symbol,
         status=QuoteStatus.LIVE if live else QuoteStatus.STALE,
+        market_open=market_open,
+        closure_explains_age=(not live) and closure_explains_age(symbol, received, now_ms,
+                                                                 max_age_ms),
         price=price,
         bid=_price(row.get("bid")),
         ask=_price(row.get("ask")),

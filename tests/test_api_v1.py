@@ -194,8 +194,11 @@ def test_market_reports_live_stale_and_no_data_explicitly(ctx):
     by = {q["symbol"]: q for q in body["quotes"]}
     assert by["EURUSD"]["status"] == "live" and by["EURUSD"]["price"] == 1.1
     assert by["GBPUSD"]["status"] == "stale" and by["GBPUSD"]["ageMs"] >= 600_000
+    # marketOpen depends on the wall clock (weekend vs weekday); everything else is fixed.
+    assert by["XAUUSD"].pop("marketOpen") in (True, False)
     assert by["XAUUSD"] == {"symbol": "XAUUSD", "status": "no_data", "price": None, "bid": None,
-                            "ask": None, "source": None, "receivedAt": None, "ageMs": None}
+                            "ask": None, "source": None, "receivedAt": None, "ageMs": None,
+                            "closureExplainsAge": False}
     assert (body["liveCount"], body["staleCount"], body["noDataCount"]) == (1, 1, 1)
 
 
@@ -221,6 +224,9 @@ def test_status_summarises_data_health(ctx):
     key = make_key(c)
     body = c.get("/api/v1/status", headers=H(key)).json()
     assert body["symbolsTotal"] == 3 and body["symbolsLive"] == 1
+    # XAUUSD has no data and is never excused by a closure; GBPUSD (10 min old) is excused
+    # only inside a ~8 min window after the Friday close, so the count is 1 or 2 -- never 0.
+    assert body["symbolsStaleUnexplained"] in (1, 2)
     assert body["signalStoreAvailable"] is True and body["maxPriceAgeMs"] == 90_000
     db.reachable = False
     assert c.get("/api/v1/status", headers=H(key)).json()["signalStoreAvailable"] is False
