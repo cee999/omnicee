@@ -71,6 +71,10 @@ async def lifespan(app: FastAPI):
         cfg.DISABLE_MONGO_SIGNALS)
     app.state.auth = AuthService(cfg, app.state.db)
     app.state.apikeys = ApiKeyService(app.state.db)
+    # Socket handlers read their services from here. Set unconditionally: without
+    # it, engine-less mode refuses every socket as "service starting" although the
+    # connect handler is written to answer ``engine_ready: false`` instead.
+    sio.omnicee_state = app.state
     validator_task = asyncio.create_task(_run_startup_validation(app))
     # ---- full backend wiring (feeds + engine + socket bridge) ----
     # Never under pytest: live WS feeds would keep the loop alive forever.

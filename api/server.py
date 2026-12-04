@@ -652,14 +652,14 @@ async def connect(sid: str, environ: dict[str, Any], auth: Any = None) -> None:
     state = getattr(sio, "omnicee_state", None)
     svc = getattr(state, "auth", None)
     if svc is None:
-        raise ConnectionRefusedError("service starting")
+        raise socketio.exceptions.ConnectionRefusedError("service starting")
     cfg = getattr(state, "settings", None) or get_settings()
     if not cfg.PUBLIC_DASHBOARD_READ:
         creds = auth if isinstance(auth, dict) else {}
         headers = {"x-app-token": str(creds.get("appToken") or ""),
                    "x-session-token": str(creds.get("sessionToken") or "")}
         if not await asyncio.to_thread(svc.has_valid_credentials, headers):
-            raise ConnectionRefusedError("authentication required")
+            raise socketio.exceptions.ConnectionRefusedError("authentication required")
     ready = state is not None and getattr(state, "engine", None) is not None
     try:
         await sio.emit("engine_ready", {"ok": ready}, to=sid)
@@ -749,7 +749,6 @@ async def start_backend(app) -> dict[str, Any]:
     app.state.engine = engine
 
     app.state.alerts = engine.alerts
-    sio.omnicee_state = app.state  # for socket handlers needing engine/db/feeds
 
     monitor = DataIntegrityMonitor()
     feeds: list[Any] = []
