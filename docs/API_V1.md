@@ -38,11 +38,21 @@ probability, or `null`), `confidenceBasis` (`calibrated`/`uncalibrated`),
 ### `GET /market?symbols=EURUSD,XAUUSD`
 One quote per requested symbol (default: all configured). `status` is `live`
 (received within `maxAgeMs`), `stale` (a price exists but is older, or its arrival
-time is unknown) or `no_data`. Use `ageMs` to apply your own tolerance. Markets
-that are closed (e.g. FX at weekends) will legitimately show `stale`.
+time is unknown) or `no_data`. Use `ageMs` to apply your own tolerance.
+
+Each quote also carries `marketOpen` (weekly calendar: crypto 24/7; FX, metals and crude
+closed Friday 17:00 to Sunday 17:00 New York time, DST-aware; `null` for an unrecognised
+instrument) and `closureExplainsAge`. The latter is `true` only for a non-live quote whose
+market is closed *and* whose last tick arrived up to the closure, so a weekend gap is
+distinguishable from a feed that died midweek. Not modelled: exchange holidays and the
+daily 17:00-18:00 ET maintenance break (reported as open, so such gaps stay visible).
+A symbol with no tick since a weekend restart is `no_data`, never excused: the integrity
+guard refuses a closed market's old quote, and nothing is invented in its place.
 
 ### `GET /status`
-`symbolsLive` / `symbolsTotal`, `engineRunning`, `signalStoreAvailable`. Check this
+`symbolsLive` / `symbolsTotal`, `symbolsStaleUnexplained` (non-live symbols *not* explained by
+a closure: alert on this, since `symbolsLive` dips every weekend), `engineRunning`,
+`signalStoreAvailable`. Check this
 before trusting an empty or quiet feed.
 
 ## Compatibility

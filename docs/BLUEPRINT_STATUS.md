@@ -32,6 +32,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
 | (this) | Quote-integrity guard (`feeds/quote_guard.py`) in front of price + candle writes; Yahoo now supplies the quote's own market time; Finnhub no longer maps USOIL to the USO ETF; broken FRED poller removed | Slow daily rates could overwrite a live price and stretch candle highs/lows; a closed market's last close was stamped "now"; an ETF could replace crude oil; FRED raised TypeError on every poll (its `asOf`/`mode` kwargs are not accepted by `on_price`) |
 | (this) | Feed resilience: Binance no-tick watchdog, jittered exponential reconnect (`Backoff`, reset on a real tick), Deriv watchdog window reset per connection, crashed feed tasks restarted by `supervise()` | A silent half-open Binance socket never reconnected; Deriv carried the last connection's tick time over and could reconnect-loop; a feed task killed by an unexpected exception stayed dead silently; Binance retried every 3 s forever even with no Binance symbols configured |
+| (this) | Weekly market calendar (`services/market_hours.py`): `/api/v1` quotes gain `marketOpen` + `closureExplainsAge`, `/status` gains `symbolsStaleUnexplained` (all additive) | A closed market and a dead feed both read `stale`. A closure now explains a gap only if the feed was alive up to the close; holidays and the daily break are deliberately not modelled |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -120,9 +121,9 @@ per symbol/source/reason in `/api/health` -> `quoteGuard`.
 
 Not guaranteed (be upfront with a buyer):
 * TradingView, ExchangeRate and Frankfurter report *arrival* time, not market
-  time, so on a closed market their last value can still look fresh. Fixing this
-  properly needs a per-asset-class market calendar (FX/metals/oil closed at the
-  weekend, crypto 24/7, UUP US hours) so the API can say `market_closed`.
+  time, so on a closed market their last value can still look fresh. The weekly
+  calendar now labels the weekend, but it does not stop these sources writing a
+  price while closed (UUP/US-hours and holidays are not covered).
 * Same-source single-tick outliers are deliberately not filtered (a real flash
   move must not be suppressed).
 * None of this has been observed against the real providers: the build
