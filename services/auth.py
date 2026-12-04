@@ -45,7 +45,9 @@ PUBLIC_GET_PATHS = {
 # and therefore must not be gated by the dashboard policy:
 #   /api/auth/*  — request/verify/logout/me for the email-OTP login itself
 #   /api/ea/*    — MT5 Expert Advisor bridge, every route checks EA_SECRET
-AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/")
+#   /api/v1/*    — institutional API; the router's require_api_key dependency
+#                  authenticates every route (tests/test_api_v1.py enforces that)
+AUTH_EXEMPT_PREFIXES = ("/api/auth/", "/api/ea/", "/api/v1/")
 AUTH_EXEMPT_PATHS = frozenset({
     "/api/socket-health",
 })

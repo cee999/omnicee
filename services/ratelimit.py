@@ -39,6 +39,7 @@ _LOG_INTERVAL_S = 60.0  # at most one "rate limited" log line per key per minute
 class Tier(str, Enum):
     EA = "ea"        # MT5 Expert Advisor bridge, keyed by IP, has its own secret
     AUTH = "auth"    # login / OTP, keyed by IP (no identity exists yet)
+    CLIENT = "client"  # /api/v1 institutional API: IP guard here, per-key limit after key check
     WRITE = "write"  # any mutation, keyed by identity
     READ = "read"    # everything else under /api, keyed by identity
 
@@ -59,6 +60,8 @@ def classify(method: str, path: str) -> Tier | None:
         return Tier.EA
     if path.startswith("/api/auth/"):
         return Tier.AUTH
+    if path.startswith("/api/v1/"):
+        return Tier.CLIENT
     if method in ("GET", "HEAD"):
         return Tier.READ
     return Tier.WRITE

@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     # session lookup (Mongo). Above READ so one NAT'd office is not starved.
     RATE_LIMIT_IP_PER_MIN: int = Field(default=1800, ge=1)
     EA_RATE_LIMIT_PER_MIN: int = Field(default=300, ge=1)
+    # Per API key on /api/v1 (applied after the key is verified).
+    RATE_LIMIT_CLIENT_PER_MIN: int = Field(default=300, ge=1)
     # Reverse proxies in front of this service that append to X-Forwarded-For.
     # 0 = trust no header (use the socket peer). Wrong values only change which
     # address is bucketed; they never open a spoofing hole (see client_ip).

@@ -27,6 +27,7 @@ from config import Settings, get_settings
 from ensemble.calibration import Calibrator
 from orchestrator.diagnostics import DiagnosticCollector
 from orchestrator.startup_validator import StartupValidator
+from services.apikeys import ApiKeyService
 from services.auth import AuthService
 from services.db import Database
 from services.ratelimit import Decision, RateLimiter, Tier, classify, client_ip
@@ -69,6 +70,7 @@ async def lifespan(app: FastAPI):
         cfg.MONGODB_SIGNAL_TTL_DAYS, cfg.MONGODB_TELEMETRY_TTL_DAYS,
         cfg.DISABLE_MONGO_SIGNALS)
     app.state.auth = AuthService(cfg, app.state.db)
+    app.state.apikeys = ApiKeyService(app.state.db)
     validator_task = asyncio.create_task(_run_startup_validation(app))
     # ---- full backend wiring (feeds + engine + socket bridge) ----
     # Never under pytest: live WS feeds would keep the loop alive forever.
@@ -234,10 +236,24 @@ async def health(settings: Settings = Depends(get_settings)) -> dict[str, object
 
 
 # ---- full public surface (replaces the Node api/server.js routes) ----
+from .admin import router as admin_router  # noqa: E402
 from .server import router as api_router  # noqa: E402
 from .server import sio  # noqa: E402
+from .v1 import V1Error  # noqa: E402
+from .v1 import router as v1_router  # noqa: E402
 
 app.include_router(api_router)
+app.include_router(admin_router)
+app.include_router(v1_router)
+
+
+@app.exception_handler(V1Error)
+async def v1_error_handler(request: Request, exc: V1Error) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status,
+        content={"error": exc.code, "message": exc.message,
+                 "requestId": getattr(request.state, "request_id", None)},
+        headers=exc.headers)
 
 from .system import router as system_router  # noqa: E402
 

@@ -29,6 +29,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | 15 blocking DB/Brevo calls moved off the event loop | Single loop hosts feeds + engine + sockets; one slow login froze live prices for up to 10 s |
 | 84167c0+ | Dead `/v1/*` routes, `BRAIN_SHARED_SECRET` and the vendored `.grok/` design-tool dump (4k+ lines of non-product code) removed | Nothing called them; they were attack surface and noise a buyer would have to read past |
 | (this) | Tiered rate limiting (`services/ratelimit.py`): READ 600/min and WRITE 60/min per identity, AUTH 10/min per IP, EA 300/min, 1800/min pre-auth IP flood guard; spoof-resistant client IP | The setting existed but nothing enforced it. One dashboard tab polls ~105 req/min, so the old 120 default would have locked users out; unauthenticated floods could also reach the Mongo session lookup |
+| (this) | `/api/v1` institutional API: typed contract (`contracts/api_v1.py`), per-client API keys (hashed, revocable, owner-managed), per-key rate limit, explicit freshness (`live`/`stale`/`no_data`) and `dataAvailable`; see `docs/API_V1.md` | The dashboard routes return untyped Mongo rows and need a login; a bank needs a stable, documented, machine-authenticated contract that never reports missing data as zero or as an empty success |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 
 ## Auth policy (what is open vs. gated)
@@ -95,3 +96,13 @@ fed `request.client.host`. Behind a reverse proxy that is normally the proxy's
 address, which would make that cap global rather than per user. It now receives
 the resolved client IP. (Inferred from uvicorn's default `--forwarded-allow-ips`,
 not observed live.)
+
+## /api/v1 — known limits (be honest with a buyer)
+
+* Key creation/verification was tested against an in-memory store, **not a live
+  MongoDB**. First step after deploy: create a key via `/api/admin/api-keys`,
+  call `/api/v1/status` with it, then revoke it.
+* Signals live in Mongo with a TTL (`signal_ttl_days`), so `/signals` is a recent
+  window, not an archive. A track-record/backtest endpoint needs a longer-lived store.
+* Polling API only. A push stream (WebSocket/SSE per key) is not built.
+* `confidence` stays `null` until the calibrator has enough closed outcomes.

@@ -87,6 +87,7 @@ class Database:
             ("users", "email", {"unique": True, "sparse": True}),
             ("email_otps", "expiresAt", {"expireAfterSeconds": 0}),
             ("sessions", "expiresAt", {"expireAfterSeconds": 0}),
+            ("api_keys", "keyId", {"unique": True}),
             ("market_snapshots", "createdAt", {"expireAfterSeconds": 3 * 86400}),
             ("trade_outcomes", "signalId", {"unique": True, "sparse": True}),
             ("candle_history",
@@ -162,17 +163,76 @@ class Database:
             return None
 
     def get_signals(self, symbol: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+        return self.get_signals_checked(symbol, limit)[1]
+
+    def get_signals_checked(self, symbol: str | None = None, limit: int = 200,
+                            since_ms: int | None = None) -> tuple[bool, list[dict[str, Any]]]:
+        """(store_reachable, newest-first rows). ``([], reachable=True)`` means
+        there really are no matching signals; ``reachable=False`` means we could
+        not look, which an empty list alone would hide."""
         db = self._db()
         if db is None:
-            return []
+            return False, []
         q: dict[str, Any] = {"action": {"$in": ["BUY", "SELL", "LONG", "SHORT"]}}
         if symbol:
             q["symbol"] = symbol.upper()
+        if since_ms is not None:
+            q["timestamp"] = {"$gt": int(since_ms)}
         try:
-            return list(db.signals.find(q, {"_id": 0}).sort("timestamp", DESCENDING).limit(max(1, min(200, limit))))
+            rows = list(db.signals.find(q, {"_id": 0}).sort("timestamp", DESCENDING)
+                        .limit(max(1, min(200, limit))))
+            return True, rows
         except Exception:
             log.exception("get_signals failed")
-            return []
+            return False, []
+
+    # ------------------------------------------------------------- api keys
+    def insert_api_key(self, doc: dict[str, Any]) -> bool:
+        db = self._db()
+        if db is None:
+            return False
+        try:
+            db.api_keys.insert_one(dict(doc))
+            return True
+        except Exception:
+            log.exception("insert_api_key failed")
+            return False
+
+    def get_api_key(self, key_id: str) -> tuple[bool, dict[str, Any] | None]:
+        """(store_reachable, record). A missing key is (True, None); an outage is
+        (False, None), so callers can answer 503 instead of a misleading 401."""
+        db = self._db()
+        if db is None:
+            return False, None
+        try:
+            return True, db.api_keys.find_one({"keyId": key_id}, {"_id": 0})
+        except Exception:
+            log.exception("get_api_key failed")
+            return False, None
+
+    def list_api_keys(self) -> list[dict[str, Any]] | None:
+        """None = store unreachable (distinct from an empty list)."""
+        db = self._db()
+        if db is None:
+            return None
+        try:
+            return list(db.api_keys.find({}, {"_id": 0, "hash": 0}).sort("createdAt", DESCENDING))
+        except Exception:
+            log.exception("list_api_keys failed")
+            return None
+
+    def revoke_api_key(self, key_id: str, at_ms: int) -> bool:
+        """True only if a live key was actually revoked by this call."""
+        db = self._db()
+        if db is None:
+            return False
+        try:
+            res = db.api_keys.update_one({"keyId": key_id, "revokedAt": None},
+                                         {"$set": {"revokedAt": at_ms}})
+            return res.modified_count == 1
+        except Exception:
+            log.exception("revoke_api_key failed")
+            return False
 
     def save_telemetry(self, doc: dict[str, Any]) -> None:
         db = self._db()
