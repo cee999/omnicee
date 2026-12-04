@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -105,3 +108,53 @@ def to_ms(ts: Any) -> int | None:
     if v <= 0:
         return None
     return int(v * 1000) if v < 1e12 else int(v)
+
+
+class Backoff:
+    """Exponential reconnect delay with jitter.
+
+    Jitter matters: after a provider blip every client reconnects at once, and
+    a fixed delay turns that into a synchronised stampede (or, for a banned or
+    geo-blocked address, a hammering loop). ``reset()`` is called on proof of
+    life (a valid tick), not merely on a successful connect, so a server that
+    accepts and immediately drops us keeps backing off.
+    """
+
+    def __init__(self, initial: float = 1.0, factor: float = 1.6, cap: float = 60.0,
+                 jitter: float = 0.2, rng: Callable[[], float] = random.random) -> None:
+        if initial <= 0 or factor < 1 or cap < initial or not 0 <= jitter < 1:
+            raise ValueError("invalid backoff parameters")
+        self._initial, self._factor, self._cap, self._jitter = initial, factor, cap, jitter
+        self._rng = rng
+        self._current = initial
+
+    def next(self) -> float:
+        base = self._current
+        self._current = min(self._cap, self._current * self._factor)
+        return base * (1 + self._jitter * (2 * self._rng() - 1))
+
+    def reset(self) -> None:
+        self._current = self._initial
+
+
+async def supervise(name: str, run: Callable[[], Awaitable[None]], stats: FeedStats | None = None,
+                    backoff: Backoff | None = None,
+                    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    """Keep a feed alive. A feed task that dies from an unexpected exception
+    would otherwise stay dead silently (the manager only logs at shutdown), so
+    its symbols would just go stale. Cancellation propagates; a clean return
+    (a disabled feed) ends supervision without a restart.
+    """
+    backoff = backoff or Backoff(initial=2.0, cap=60.0)
+    while True:
+        try:
+            await run()
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            delay = backoff.next()
+            log.exception("feed %s crashed; restarting in %.1fs", name, delay)
+            if stats is not None:
+                stats.mark_error(exc)
+            await sleep(delay)

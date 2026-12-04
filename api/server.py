@@ -43,6 +43,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 
 from config import get_settings
 from feeds.api_vault import status_report as vault_report
+from feeds.base import supervise
 from feeds.cot import CotFeed, CotReport
 from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
@@ -756,7 +757,7 @@ async def start_backend(app) -> dict[str, Any]:
     def spawn_feed(feed) -> None:
         feeds.append(feed)
         fm.register(feed.name, feed.stats)
-        fm.spawn(feed.run())
+        fm.spawn(supervise(feed.name, feed.run, feed.stats))
 
     if not cfg.DISABLE_DERIV:
         spawn_feed(DerivFeed(cfg.DERIV_APP_ID, symbols, fm.on_price, fm.on_candles))
