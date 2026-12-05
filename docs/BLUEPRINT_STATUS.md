@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 438 tests at last update
+ruff check . && python -m pytest -q            # 467 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -36,6 +36,8 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Socket.IO connect gate covered by tests; socket state wired in `lifespan` instead of only inside `start_backend`; refusals use `socketio.exceptions.ConnectionRefusedError` | The gate (same policy as REST: open only with `PUBLIC_DASHBOARD_READ`, else app token or session via the client `auth` payload) already existed but was untested, and in engine-less mode (`DISABLE_ENGINE=1`) every socket was refused as "service starting" because the state it reads was never set. Verified end to end with a real client: no/bad token refused, good token connects and receives `engine_ready: false` |
 | (this) | Typed request bodies for every mutating route (`contracts/api_requests.py`); finite-number validation; sanitised 422 handler; EA secret checked as a dependency before the body | **Five shipped defects found while typing the bodies:** (1) `/api/ea/prices` read a `price` field the EA never sends (it sends `bid`/`ask`), so every broker tick was silently dropped with HTTP 200 and `accepted: 0` since the Node port -- the highest-ranked price source never fed in; now the bid/ask mid, as in the Node original; (2) logout 422'd because the dashboard sends no body, so server sessions were never revoked; (3) login errors went out as `{detail}` while the UI reads `{error}`, so the "email delivery failed" hint could never show; (4) `/api/outcomes` saved the outcome and only then validated `pnlPct`, so a rejected request still wrote and a retry duplicated; (5) `NaN`/`inf` passed the `<= 0` balance guard into sizing, and a `NaN` body crashed FastAPI's own 422 response into a 500. EA rows that cannot be read are skipped and counted (`rejected`, `ignored`, `untrackedSymbols`) instead of failing the batch |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
+| (this) | `DrawdownGuard` weekly window: `weekly_pnl` resets on the ISO-week boundary; the day bucket is now (year, day-of-year); state saved before weekly windows existed (no `week` marker) has its legacy `weeklyPnl` discarded on load | `weekly_pnl` was only ever added to, so it was a lifetime total: once net results since the first trade reached -7% the breaker stayed OPEN forever, and the lock was persisted across restarts. The day key also matched the same day-of-year a year later |
+| (this) | `PositionSizer` rounds units DOWN to the lot step and refuses (with a reason) when the budget is below one lot; the 0.25% risk floor can no longer exceed the configured `RISK_PCT_PER_TRADE` | Nearest-lot rounding could fill up to 50% over the risk budget (a $1 budget became $1.50 of risk on BTC) and could return `approved: True` with `positionSize: 0`; a configured 0.1% risk was silently lifted to 0.25% |
 
 ## Auth policy (what is open vs. gated)
 
