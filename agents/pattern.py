@@ -90,41 +90,75 @@ def _chart_patterns(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray,
     return bull, bear, reasons
 
 
+# Harmonic (XABCD) tolerances. Ratios are fractions of the XA leg unless noted.
+_H_TOL = 0.05
+_H_BC = (0.382, 0.886)       # C retraces 38.2-88.6% of AB
+_H_MAX_D_AGE = 20            # D must be a recent swing, in bars
+_H_PRICE_BAND = 0.25         # price may sit at most this far (x XA) beyond D, in the pattern's direction
+
+
+def _zigzag(high: np.ndarray, low: np.ndarray, strength: int = 3) -> list[tuple[int, str, float]]:
+    """Alternating swing points (index, "H"|"L", price), oldest first.
+
+    Raw pivots can repeat a side (two highs in a row); a harmonic needs strict
+    alternation, so consecutive same-side pivots collapse to the more extreme.
+    """
+    hi_p, lo_p = _pivots(high, low, strength)
+    raw = sorted([(i, "H", float(high[i])) for i in hi_p] + [(i, "L", float(low[i])) for i in lo_p])
+    out: list[tuple[int, str, float]] = []
+    for pt in raw:
+        if out and pt[0] == out[-1][0]:
+            continue                                  # one bar cannot be both swings
+        if out and pt[1] == out[-1][1]:
+            more_extreme = pt[2] > out[-1][2] if pt[1] == "H" else pt[2] < out[-1][2]
+            if more_extreme:
+                out[-1] = pt
+            continue
+        out.append(pt)
+    return out
+
+
+def _in(x: float, lo: float, hi: float) -> bool:
+    return lo - _H_TOL <= x <= hi + _H_TOL
+
+
 def _harmonics(h: np.ndarray, lo: np.ndarray, price: float) -> tuple[float, float, list[str]]:
-    bull = bear = 0.0
-    reasons: list[str] = []
-    hi_p, lo_p = _pivots(h, lo, 3)
-    pts = sorted([(i, "H", float(h[i])) for i in hi_p[-6:]] + [(i, "L", float(lo[i])) for i in lo_p[-6:]])
-    if len(pts) >= 5:
-        pts = pts[-5:]
-        X, A, B, C, D = [p[2] for p in pts]
+    """Gartley / Bat / Butterfly / Crab on the last five alternating swings X-A-B-C-D.
 
-        def _r(a: float, b: float) -> float:
-            return abs(b - a) / abs(a) if a else 0
+    D is the completion point, so it decides direction: a pattern whose D is a
+    swing LOW is a buy zone (bullish), one whose D is a swing HIGH is a sell
+    zone. D is measured from A in units of XA: below 1 is a retracement of XA,
+    above 1 an extension beyond X. Only a fresh pattern counts: D must be a
+    recent swing and price must still be at D, not already run away from it
+    or through it.
+    """
+    pts = _zigzag(h, lo)
+    if len(pts) < 5:
+        return 0.0, 0.0, []
+    (_, x_side, X), (_, _, A), (_, _, B), (_, _, C), (d_idx, _, D) = pts[-5:]
+    xa, ab_len = abs(A - X), abs(B - A)
+    if xa == 0 or ab_len == 0 or h.size - 1 - d_idx > _H_MAX_D_AGE:
+        return 0.0, 0.0, []
 
-        rAB = abs(B - A) / abs(A - X) if abs(A - X) else 0
-        rBC = abs(C - B) / abs(B - A) if abs(B - A) else 0
-        rXD = abs(D - X) / abs(A - X) if abs(A - X) else 0
-        tol = 0.05
-        bullish = A < X
-        long_pt, short_pt = (3.0, 0.0) if bullish else (0.0, 3.0)
-        if abs(rAB - 0.618) < tol and 0.382 - tol <= rBC <= 0.886 + tol and abs(rXD - 0.786) < tol:
-            bull += long_pt
-            bear += short_pt
-            reasons.append("gartley")
-        elif 0.382 - tol <= rAB <= 0.5 + tol and 0.382 - tol <= rBC <= 0.886 + tol and abs(rXD - 0.886) < tol:
-            bull += long_pt
-            bear += short_pt
-            reasons.append("bat")
-        elif abs(rAB - 0.786) < tol and 0.382 - tol <= rBC <= 0.886 + tol and 1.27 <= rXD <= 1.618:
-            bull += long_pt
-            bear += short_pt
-            reasons.append("butterfly")
-        elif abs(rXD - 1.618) < tol * 2:
-            bull += long_pt
-            bear += short_pt
-            reasons.append("crab")
-    return bull, bear, reasons
+    bullish = x_side == "L"                           # L-H-L-H-L ends on a low
+    drift = (price - D) if bullish else (D - price)   # how far price has moved in the trade direction
+    if not -_H_TOL * xa <= drift <= _H_PRICE_BAND * xa:
+        return 0.0, 0.0, []
+
+    ab, bc, ad = ab_len / xa, abs(C - B) / ab_len, abs(D - A) / xa
+    if not _in(bc, *_H_BC):
+        return 0.0, 0.0, []
+    if abs(ab - 0.618) < _H_TOL and abs(ad - 0.786) < _H_TOL:
+        name = "gartley"
+    elif _in(ab, 0.382, 0.5) and abs(ad - 0.886) < _H_TOL:
+        name = "bat"
+    elif abs(ab - 0.786) < _H_TOL and 1.27 <= ad <= 1.618:
+        name = "butterfly"
+    elif _in(ab, 0.382, 0.618) and abs(ad - 1.618) < 2 * _H_TOL:
+        name = "crab"
+    else:
+        return 0.0, 0.0, []
+    return (3.0, 0.0, [name]) if bullish else (0.0, 3.0, [name])
 
 
 def _wyckoff(o: np.ndarray, h: np.ndarray, lo: np.ndarray, c: np.ndarray,
