@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 467 tests at last update
+ruff check . && python -m pytest -q            # 500 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -38,6 +38,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
 | (this) | `DrawdownGuard` weekly window: `weekly_pnl` resets on the ISO-week boundary; the day bucket is now (year, day-of-year); state saved before weekly windows existed (no `week` marker) has its legacy `weeklyPnl` discarded on load | `weekly_pnl` was only ever added to, so it was a lifetime total: once net results since the first trade reached -7% the breaker stayed OPEN forever, and the lock was persisted across restarts. The day key also matched the same day-of-year a year later |
 | (this) | `PositionSizer` rounds units DOWN to the lot step and refuses (with a reason) when the budget is below one lot; the 0.25% risk floor can no longer exceed the configured `RISK_PCT_PER_TRADE` | Nearest-lot rounding could fill up to 50% over the risk budget (a $1 budget became $1.50 of risk on BTC) and could return `approved: True` with `positionSize: 0`; a configured 0.1% risk was silently lifted to 0.25% |
+| (this) | Candle-store integrity: `CandleStore._valid` requires every field finite and volume (when present) non-negative; `seed` keeps one bar per open time (later row wins, as `append` does); `on_price` rejects `inf` and non-finite bid/ask/change; `_build_snapshot` no longer swallows bad rows | `NaN`/`inf` passed the store's comparisons: an `inf` price became the live quote and opened candles at infinity in every timeframe, and the Monte Carlo / statistical validators read raw store rows, bypassing `Candle`. Overlapping backfill pages left duplicate timestamps that made `Series` raise, killing analysis of that symbol/timeframe each cycle until the duplicate aged out (about 2 years on D1) |
 
 ## Auth policy (what is open vs. gated)
 

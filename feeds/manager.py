@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -42,8 +43,11 @@ class CandleStore:
 
     # ------------------------------------------------------------- candles
     def seed(self, symbol: str, timeframe: str, candles: list[dict[str, Any]]) -> None:
-        rows = [c for c in candles if self._valid(c)]
-        rows.sort(key=lambda c: c["time"])
+        # One bar per open time, later rows winning -- the same rule ``append``
+        # applies -- so overlapping backfill pages cannot leave duplicates that
+        # make every later analysis of this series fail.
+        by_time = {c["time"]: c for c in candles if self._valid(c)}
+        rows = [by_time[t] for t in sorted(by_time)]
         self.stores.setdefault(symbol, {})[timeframe] = rows[-MAX_CANDLES:]
 
     def append(self, symbol: str, timeframe: str, candle: dict[str, Any]) -> None:
@@ -82,12 +86,23 @@ class CandleStore:
 
     @staticmethod
     def _valid(c: dict[str, Any]) -> bool:
+        """A bar enters the store only if it is exactly what ``Candle`` accepts.
+
+        Every field must be finite (``NaN``/``inf`` slip through plain ``<``
+        comparisons, and the validators read raw store rows), prices and time
+        positive, OHLC coherent, and volume -- when present -- non-negative.
+        """
         try:
             t = float(c["time"])
             o, h, lo, cl = float(c["open"]), float(c["high"]), float(c["low"]), float(c["close"])
+            raw_volume = c.get("volume")
+            volume = 0.0 if raw_volume is None else float(raw_volume)
         except (KeyError, TypeError, ValueError):
             return False
-        return not (min(t, o, h, lo, cl) <= 0 or h < lo or o < lo or o > h or cl < lo or cl > h)
+        if not all(math.isfinite(v) for v in (t, o, h, lo, cl, volume)):
+            return False
+        return not (min(t, o, h, lo, cl) <= 0 or volume < 0
+                    or h < lo or o < lo or o > h or cl < lo or cl > h)
 
 
 class FeedManager:
@@ -108,7 +123,7 @@ class FeedManager:
     async def on_price(self, symbol: str, price: float, source: str,
                        bid: float | None = None, ask: float | None = None,
                        change: float | None = None, ts_ms: int | None = None) -> None:
-        if not (price and price > 0) or price != price:  # NaN guard
+        if price is None or not math.isfinite(price) or price <= 0:  # NaN/inf/non-positive
             return
         symbol = symbol.upper()
         now = int(time.time() * 1000)
@@ -133,9 +148,9 @@ class FeedManager:
             return
         row = {
             "symbol": symbol, "price": price,
-            "bid": bid if bid and bid > 0 else None,
-            "ask": ask if ask and ask > 0 else None,
-            "change": change if change is not None and change == change else None,
+            "bid": bid if bid is not None and math.isfinite(bid) and bid > 0 else None,
+            "ask": ask if ask is not None and math.isfinite(ask) and ask > 0 else None,
+            "change": change if change is not None and math.isfinite(change) else None,
             "source": source, "atMs": now, "ts": ts,
         }
         self.store.last_prices[symbol] = row

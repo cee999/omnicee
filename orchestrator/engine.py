@@ -194,17 +194,14 @@ class Orchestrator:
             rows = self.fm.store.get(symbol, tf)
             if len(rows) < 60:
                 continue
-            candles: list[Candle] = []
-            for c in rows[-300:]:
-                try:
-                    candles.append(Candle(time=int(c["time"]), open=float(c["open"]),
-                                          high=float(c["high"]), low=float(c["low"]),
-                                          close=float(c["close"]),
-                                          volume=float(c.get("volume") or 0.0)))
-                except Exception:
-                    continue
-            if len(candles) >= 60:
-                series[tf] = Series(symbol=symbol, timeframe=tf, candles=candles)
+            # CandleStore admits only valid, unique, time-ordered bars, so this
+            # cannot drop rows; a failure here is a bug and must surface (the
+            # cycle logs it per symbol) rather than silently thin the series.
+            candles = [Candle(time=int(c["time"]), open=float(c["open"]),
+                              high=float(c["high"]), low=float(c["low"]),
+                              close=float(c["close"]), volume=float(c.get("volume") or 0.0))
+                       for c in rows[-300:]]
+            series[tf] = Series(symbol=symbol, timeframe=tf, candles=candles)
         if not series:
             return None
         last_row = self.fm.store.last_prices.get(symbol, {})
