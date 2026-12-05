@@ -44,9 +44,8 @@ def _check(a: np.ndarray, name: str = "series") -> np.ndarray:
     return arr
 
 
-def _nan_head(length: int, warmup: int) -> np.ndarray:
-    out = np.full(length, np.nan, dtype=np.float64)
-    return out
+def _nan_head(length: int) -> np.ndarray:
+    return np.full(length, np.nan, dtype=np.float64)
 
 
 # ---------------------------------------------------------------- averages
@@ -57,7 +56,7 @@ def sma(values: np.ndarray, period: int) -> np.ndarray:
     v = _check(values)
     if period < 1:
         raise ValueError("period must be >= 1")
-    out = _nan_head(v.size, period)
+    out = _nan_head(v.size)
     if v.size < period:
         return out
     csum = np.cumsum(np.insert(v, 0, 0.0))
@@ -70,7 +69,7 @@ def ema(values: np.ndarray, period: int) -> np.ndarray:
     v = _check(values)
     if period < 1:
         raise ValueError("period must be >= 1")
-    out = _nan_head(v.size, period)
+    out = _nan_head(v.size)
     if v.size < period:
         return out
     alpha = 2.0 / (period + 1.0)
@@ -85,7 +84,7 @@ def ema(values: np.ndarray, period: int) -> np.ndarray:
 def wilder(values: np.ndarray, period: int) -> np.ndarray:
     """Wilder's smoothing (used by RSI/ATR/ADX). alpha = 1/period."""
     v = _check(values)
-    out = _nan_head(v.size, period)
+    out = _nan_head(v.size)
     if v.size < period:
         return out
     acc = float(v[:period].mean())
@@ -119,7 +118,7 @@ def atr(high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14) 
 def rolling_std(values: np.ndarray, period: int) -> np.ndarray:
     """Population std over a rolling window, O(n) via cumulative sums."""
     v = _check(values)
-    out = _nan_head(v.size, period)
+    out = _nan_head(v.size)
     if v.size < period or period < 2:
         return out
     c1 = np.cumsum(np.insert(v, 0, 0.0))
@@ -134,7 +133,7 @@ def rolling_std(values: np.ndarray, period: int) -> np.ndarray:
 def realised_vol(close: np.ndarray, period: int = 20, annualise: float = 1.0) -> np.ndarray:
     """Std of log returns over the window, optionally annualised."""
     c = _check(close, "close")
-    out = _nan_head(c.size, period + 1)
+    out = _nan_head(c.size)
     if c.size < period + 2:
         return out
     rets = np.full(c.size, np.nan)
@@ -151,7 +150,7 @@ def realised_vol(close: np.ndarray, period: int = 20, annualise: float = 1.0) ->
 
 def rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
     c = _check(close, "close")
-    out = _nan_head(c.size, period + 1)
+    out = _nan_head(c.size)
     if c.size < period + 1:
         return out
     delta = np.diff(c, prepend=c[0])
@@ -177,7 +176,7 @@ def stochastic(
 ) -> tuple[np.ndarray, np.ndarray]:
     h, lo, c = _check(high), _check(low), _check(close)
     n = c.size
-    pk = _nan_head(n, k)
+    pk = _nan_head(n)
     if n < k:
         return pk, pk.copy()
     for i in range(k - 1, n):
@@ -210,7 +209,7 @@ def adx(
     """Returns (adx, +di, -di). Trend strength, not direction, in `adx`."""
     h, lo, c = _check(high), _check(low), _check(close)
     n = h.size
-    nan = _nan_head(n, period * 2)
+    nan = _nan_head(n)
     if n < period * 2 + 1:
         return nan, nan.copy(), nan.copy()
 
@@ -259,7 +258,7 @@ def donchian(
 ) -> tuple[np.ndarray, np.ndarray]:
     h, lo = _check(high), _check(low)
     n = h.size
-    up, dn = _nan_head(n, period), _nan_head(n, period)
+    up, dn = _nan_head(n), _nan_head(n)
     for i in range(period - 1, n):
         up[i] = h[i - period + 1 : i + 1].max()
         dn[i] = lo[i - period + 1 : i + 1].min()
@@ -281,7 +280,7 @@ def linreg_slope(values: np.ndarray, period: int = 20) -> np.ndarray:
     """Least-squares slope per bar over a rolling window."""
     v = _check(values)
     n = v.size
-    out = _nan_head(n, period)
+    out = _nan_head(n)
     if n < period:
         return out
     x = np.arange(period, dtype=np.float64)
@@ -333,7 +332,7 @@ def pct_rank(values: np.ndarray, period: int = 100) -> np.ndarray:
     """Percentile rank of each value within its trailing window, 0..1."""
     v = _check(values)
     n = v.size
-    out = _nan_head(n, period)
+    out = _nan_head(n)
     if n < period:
         return out
     for i in range(period - 1, n):
