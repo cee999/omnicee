@@ -69,6 +69,22 @@ def targets_from_levels(levels: Levels) -> list[dict[str, Any]]:
              "rr": float(levels.risk_reward), "closePct": 100}]
 
 
+def wait_reasons(*, pipeline_reasons: list[str] | None, gates: dict[str, Any],
+                 gold: dict[str, Any], directional: bool) -> list[str]:
+    """Why a signal did not go out. Never empty: silence must not look like 'nothing fired'.
+
+    The gold desk can block a signal every other gate approved; its causes used to
+    be dropped, leaving a WAIT with no stated reason.
+    """
+    reasons = list(pipeline_reasons or []) + list(gates.get("failures") or [])
+    if gold.get("hardBlock") or gold.get("softBlock"):
+        reasons += [f"gold desk: {r}" for r in gold.get("blockReasons") or []]
+    if not reasons:
+        reasons.append("blocked, but no reason was recorded" if directional
+                       else "no directional consensus")
+    return reasons
+
+
 class Orchestrator:
     def __init__(self, settings: Settings, bus: EventBus, db: Database,
                  feed_manager: Any, cot_report: Any, market_info: Any,
@@ -441,7 +457,9 @@ class Orchestrator:
                         "statistical": {k: v for k, v in stat.items() if k != "tests"},
                         "walkForward": wf, "ensemble": ensemble,
                         "institutionalGates": gates, "goldDesk": gold},
-            "blockedReasons": [] if approved else list(result.blocked_reasons or []) + (gates.get("failures") or []),
+            "blockedReasons": [] if approved else wait_reasons(
+                pipeline_reasons=result.blocked_reasons, gates=gates, gold=gold,
+                directional=direction is not Direction.FLAT),
             "timestamp": int(time.time() * 1000),
         }
         self.ranker.update(symbol, action=final_action, score=round(score, 1),
