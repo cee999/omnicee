@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 555 tests at last update
+ruff check . && python -m pytest -q            # 607 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -43,6 +43,10 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `orchestrator.engine.targets_from_levels`: signals built from pipeline levels now report the pipeline's own take-profit (one target, `closePct` 100, `rr` = its real R:R) | They were replaced with invented 1.5R / 2R / 3R targets closing 130% of the position. The dashboard's TP and `/api/v1` `targets[0].rr` therefore contradicted the signal's own `rr`, and Monte Carlo validated a trade the pipeline never proposed |
 | (this) | Removed `time_cycles`, `relative_strength` (no callers anywhere), the dead `warmup` argument of `indicators._nan_head` | Dead code a buyer would have to read past. `time_cycles` is in git history if a time-of-day feature is ever wired in |
 | (this) | Gate verdicts explain themselves: `wait_reasons` (orchestrator) adds the gold desk's `blockReasons` to `blockedReasons`; `institutional_gates` rejects a directional signal with no usable R:R and tolerates `rr=None`; gold-desk soft blocks for consecutive losses now carry a reason. 39 table-driven tests for `institutional_gates`, `select_strategy`, `evaluate_gold_desk`, `intermarket_check` | The gold desk could block a signal every other gate approved and the WAIT went out with an empty `blockedReasons` (breaks rule 4). The R:R check was skipped when R:R was 0/None. The four decision functions had no tests at all |
+| (this) | `monte_carlo_validate` rewritten: outcomes in R, vectorised, correct return models; thresholds `MC_MIN_WIN_PROB` / `MC_MIN_EXPECTED_R` now actually passed; a skipped simulation carries no ensemble weight | `expectedR` was a fractional price return (a 2R winner = +0.004) compared with +0.3R, so Monte Carlo could never approve: a trade winning 100% of paths was rejected, and MC is a hard veto in the ensemble (weight 20). Also: block bootstrap averaged 5 returns into one step (volatility / sqrt 5, risk understated); GBM subtracted sigma^2/2 from a log-drift; ~1.3s per 1000 sims in a Python loop (now <0.05s) |
+| (this) | `walk_forward` sorts outcomes chronologically itself | `db.get_outcomes` is newest-first; the split and the "recent win rate" were reading it as oldest-first, so degradation was detected backwards |
+| (this) | Variance-ratio and Ljung-Box p-values corrected (`_variance_ratio`, `_ljung_box`, closed-form `_chi2_sf_5`) | On pure noise the variance-ratio "5%" test fired 26% of the time (now 4.9%); Ljung-Box used the wrong distribution (1.8%, now 5.0%) |
+| (this) | `bayesian_posterior` reads `LR_FACTORS` instead of retyping its numbers | Two sources of truth for the model. Output identical on all 270 feature combinations (pinned by hash) |
 
 ## Auth policy (what is open vs. gated)
 
@@ -73,6 +77,18 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 5. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
+
+6. **No end-to-end approval has been demonstrated.** After the Monte Carlo fix the unit tests
+   show a good trade can pass every layer, but 30 synthetic runs (trend / down / range, all
+   four timeframes, live tick, session frozen open) all ended WAIT on weak scores and
+   disagreeing core agents. Needs a backtest harness on real historical bars before claiming
+   the pipeline fires when it should. Until then treat "it can approve" as verified in
+   pieces, not as a whole.
+7. **`statistical_validate` judgement calls, deliberately left alone:** a *significant*
+   counter-trend slope scores neutral (not a fail); Ljung-Box / variance-ratio / runs can
+   only pass or stay neutral, never fail; Monte Carlo counts a trade that times out in profit
+   as a win; the bootstrap-CI and CUSUM thresholds are unexplained constants. Each changes
+   approval rates, so each needs data, not a guess.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
