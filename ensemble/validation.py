@@ -197,6 +197,38 @@ def _normal_cdf(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
 
 
+def _chi2_sf_5(q: float) -> float:
+    """P(chi-square with 5 degrees of freedom > q), closed form (no scipy import)."""
+    if q <= 0:
+        return 1.0
+    h = q / 2.0
+    return math.erfc(math.sqrt(h)) + math.exp(-h) * (2.0 * math.sqrt(h / math.pi) + 4.0 * h ** 1.5 / (3.0 * math.sqrt(math.pi)))
+
+
+def _ljung_box(ret: np.ndarray, lags: int = 5) -> tuple[float, float]:
+    """Ljung-Box Q and its p-value (chi-square, `lags` = 5 degrees of freedom)."""
+    n = ret.size
+    denom = float((ret ** 2).sum())
+    acf = [float((ret[k:] * ret[:-k]).sum() / denom) if denom > 0 else 0.0 for k in range(1, lags + 1)]
+    q = n * (n + 2) * sum(rho ** 2 / (n - k) for k, rho in zip(range(1, lags + 1), acf, strict=True))
+    return q, _chi2_sf_5(q)
+
+
+def _variance_ratio(ret: np.ndarray, q: int = 5) -> tuple[float, float]:
+    """Lo-MacKinlay variance ratio on overlapping q-bar sums, and its two-sided p-value.
+
+    Overlapping sums need the variance 2(2q-1)(q-1)/(3qn); the non-overlapping
+    2(q-1)/(qn) is about 3x too small and calls pure noise "significant" ~26% of the time.
+    """
+    n = ret.size
+    sums = np.convolve(ret, np.ones(q), mode="valid")
+    var_q = float(sums.var(ddof=1)) if sums.size > 2 else 0.0
+    var_1 = float(ret.var(ddof=1)) or 1e-12
+    vr = var_q / (q * var_1)
+    z = (vr - 1) / math.sqrt(2 * (2 * q - 1) * (q - 1) / (3 * q * n))
+    return vr, 2 * (1 - _normal_cdf(abs(z)))
+
+
 def statistical_validate(candles: dict[str, Any], direction: str, score: float, *,
                          min_tests: int = 5, significance: float = 0.05) -> dict[str, Any]:
     closes = np.asarray(candles.get("close", []), dtype=float)
@@ -228,22 +260,11 @@ def statistical_validate(candles: dict[str, Any], direction: str, score: float, 
     record("trendSignificance", 2.0, (p_val < significance and np.sign(slope) == sign) or None,
             round(t_stat, 3), round(p_val, 5))
     # 3 Ljung-Box
-    acf = []
-    for k in range(1, 6):
-        r = ret[:-k]
-        denom = float((ret ** 2).sum())
-        acf.append(float((ret[k:] * r).sum() / denom) if denom > 0 else 0.0)
     n = ret.size
-    q = n * (n + 2) * sum(rho ** 2 / (n - k) for k, rho in zip(range(1, 6), acf, strict=False))
-    p_lb = 1 - _normal_cdf(np.sqrt(q / 5)) if q > 0 else 1.0
-    record("ljungBox", 1.0, p_lb < significance or None, round(q, 3), round(p_lb, 5))
+    q_lb, p_lb = _ljung_box(ret)
+    record("ljungBox", 1.0, p_lb < significance or None, round(q_lb, 3), round(p_lb, 5))
     # 4 variance ratio
-    sums5 = np.convolve(ret, np.ones(5), mode="valid")
-    var5 = float(sums5.var(ddof=1)) if sums5.size > 2 else 0.0
-    var1 = float(ret.var(ddof=1)) or 1e-12
-    vr = var5 / (5 * var1)
-    vr_z = (vr - 1) / np.sqrt(2 * 4 / (n * 5))
-    p_vr = 2 * (1 - _normal_cdf(abs(vr_z)))
+    vr, p_vr = _variance_ratio(ret)
     record("varianceRatio", 1.5, p_vr < significance or None, round(vr, 3), round(p_vr, 5))
     # 5 runs test
     med = float(np.median(closes[-50:]))
