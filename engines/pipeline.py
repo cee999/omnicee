@@ -246,19 +246,22 @@ class OpportunityRanker:
 # ---------------------------------------------------------------------------
 # Institutional gates (final hard gate)
 
-def institutional_gates(*, score: float, rr: float, regime: dict[str, Any],
+def institutional_gates(*, score: float, rr: float | None, regime: dict[str, Any],
                         risk_approved: bool, effective_risk: float,
                         consensus: float, ensemble: dict[str, Any] | None,
                         learning_action: str | None, symbol_loss_streak: int,
                         core_directions: dict[str, str], signal_direction: str,
                         min_score: float = 75, min_rr: float = 1.5,
                         min_tradeability: float = 50) -> dict[str, Any]:
+    rr = rr or 0.0  # no plan -> no R:R; never let None reach the arithmetic below
     failures: list[str] = []
     warnings: list[str] = []
     if score < min_score:
         failures.append(f"score {score:.0f} < {min_score:.0f}")
     if rr and rr < min_rr:
         failures.append(f"rr {rr:.2f} < {min_rr}")
+    elif not rr and signal_direction.upper() not in ("WAIT", ""):
+        failures.append("no risk/reward: no usable stop and target")
     if float(regime.get("tradeability", 50)) < min_tradeability:
         failures.append(f"tradeability {regime.get('tradeability')} < {min_tradeability}")
     if str(regime.get("structure", "")).upper() == "CHOP":
@@ -301,8 +304,9 @@ def evaluate_gold_desk(symbol: str, action: str, score: float, *, consec_loss: i
                        trades_today: int, trades_last_hour: int = 0,
                        swarm_consensus: float = 1.0, rr: float | None = None) -> dict[str, Any]:
     if "XAU" not in symbol.upper() and "GOLD" not in symbol.upper():
-        return {"applies": False, "softBlock": False, "hardBlock": False, "sizeMult": 1.0}
-    notes: list[str] = []
+        return {"applies": False, "softBlock": False, "hardBlock": False, "sizeMult": 1.0, "blockReasons": []}
+    notes: list[str] = []          # everything that shaped the size
+    block_reasons: list[str] = []  # only what blocks: the verdict must be explainable
     size = 1.0
     hour = time.gmtime().tm_hour
     peak = hour in (13, 14, 15, 18, 19)
@@ -316,30 +320,38 @@ def evaluate_gold_desk(symbol: str, action: str, score: float, *, consec_loss: i
         soft = True
         size *= 0.5
         notes.append("score below 65")
+        block_reasons.append("score below 65")
     if swarm_consensus < 0.55:
         soft = True
         size *= 0.6
         notes.append("weak swarm consensus")
+        block_reasons.append("weak swarm consensus")
     if rr is not None and rr < 1.5:
         size *= 0.75
         notes.append("rr under 1.5")
     if consec_loss >= 4:
         hard = True
         notes.append("consecutive loss halt")
+        block_reasons.append("consecutive loss halt (4+)")
     elif consec_loss >= 2:
         soft = True
         size *= 0.45
+        notes.append("consecutive losses")
+        block_reasons.append("consecutive losses (2+)")
     if trades_today >= 12:
         hard = True
         notes.append("daily trade cap")
+        block_reasons.append("daily trade cap (12)")
     elif trades_today >= 8:
         size *= 0.65
+        notes.append("high trade count today")
     if trades_last_hour >= 4:
         hard = True
         notes.append("overtrading this hour")
+        block_reasons.append("overtrading this hour (4+)")
     size = float(np.clip(size, 0.2, 1.0))
     return {"applies": True, "softBlock": soft, "hardBlock": hard, "sizeMult": round(size, 3),
-            "notes": notes, "sessionPeak": peak}
+            "notes": notes, "blockReasons": block_reasons, "sessionPeak": peak}
 
 
 # ---------------------------------------------------------------------------

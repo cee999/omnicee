@@ -20,8 +20,29 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Monte Carlo (GBM + iid bootstrap + block bootstrap)
 
-def _normal(n: int, rng: np.random.Generator) -> np.ndarray:
-    return rng.standard_normal(n)
+_BLOCK = 5  # bars per block in the block bootstrap
+
+
+def _log_steps(mode: str, sims: int, steps: int, rng: np.random.Generator, *,
+               log_ret: np.ndarray, drift: float, sigma: float) -> np.ndarray:
+    """(sims, steps) matrix of per-bar log returns under one return model."""
+    if mode == "gbm":
+        # `drift` is already a mean LOG return, so no Ito (-sigma^2/2) correction.
+        return drift + sigma * rng.standard_normal((sims, steps))
+    if mode == "bootstrap":
+        return log_ret[rng.integers(log_ret.size, size=(sims, steps))]
+    # Block bootstrap: consecutive runs of real returns, kept in order, so
+    # volatility clustering survives (averaging a block into one step would
+    # shrink volatility by sqrt(block) and understate risk).
+    blocks = -(-steps // _BLOCK)
+    starts = rng.integers(0, log_ret.size - _BLOCK + 1, size=(sims, blocks))
+    idx = starts[:, :, None] + np.arange(_BLOCK)
+    return log_ret[idx].reshape(sims, blocks * _BLOCK)[:, :steps]
+
+
+def _first_true(mask: np.ndarray) -> np.ndarray:
+    """Index of the first True per row; the row length if there is none."""
+    return np.where(mask.any(axis=1), mask.argmax(axis=1), mask.shape[1])
 
 
 def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
@@ -29,7 +50,13 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
                          simulations: int = 5000, max_steps: int = 200,
                          min_win_prob: float = 0.55, min_expected_r: float = 0.3,
                          max_risk_of_ruin: float = 0.15, seed: int | None = None) -> dict[str, Any]:
-    """Path-simulate SL/target outcomes under three return models."""
+    """Path-simulate stop/target outcomes under three return models.
+
+    Every outcome is in R (multiples of the initial risk): a stop is -1R, the
+    target is +reward/risk, and a trade still open after `max_steps` bars is
+    marked to market. `min_expected_r` is therefore an expectancy in R. The
+    nearest target is the one traded.
+    """
     closes = np.asarray(candles.get("close", []), dtype=float)
     if closes.size < 50 or not targets or stop_loss <= 0 or entry <= 0:
         return {"approved": True, "simulations": 0, "winProbability": None,
@@ -52,49 +79,26 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
 
     rng = np.random.default_rng(seed)
     sign = 1.0 if direction.upper() in ("LONG", "BUY") else -1.0
+    target = min(targets) if sign > 0 else max(targets)
+    reward_r = sign * (target - entry) / risk
 
     def run_paths(mode: str) -> dict[str, float]:
-        wins = 0
-        outcomes = np.empty(simulations)
-        drawdowns = np.empty(simulations)
-        n_ret = log_ret.size
-        for i in range(simulations):
-            price = entry
-            peak = entry
-            max_dd = 0.0
-            outcome = 0.0
-            for _ in range(max_steps):
-                if mode == "gbm":
-                    z = _normal(1, rng)[0]
-                    price *= np.exp((drift - adj_sigma ** 2 / 2) + adj_sigma * z)
-                elif mode == "bootstrap":
-                    price *= np.exp(log_ret[rng.integers(n_ret)])
-                else:  # block bootstrap
-                    start = rng.integers(max(1, n_ret - 5))
-                    price *= np.exp(log_ret[start:start + 5].mean())
-                peak = max(peak, price)
-                max_dd = max(max_dd, (peak - price) / peak)
-                hit_sl = (sign > 0 and price <= stop_loss) or (sign < 0 and price >= stop_loss)
-                if hit_sl:
-                    outcome = -risk / entry
-                    break
-                for tp in targets:
-                    if (sign > 0 and price >= tp) or (sign < 0 and price <= tp):
-                        outcome = sign * (tp - entry) / entry
-                        break
-                else:
-                    continue
-                break
-            else:
-                outcome = sign * (price - entry) / entry
-            outcomes[i] = outcome
-            drawdowns[i] = max_dd
-            if outcome > 0:
-                wins += 1
-        return {"winProb": wins / simulations, "expectedR": float(outcomes.mean()),
-                "medianR": float(np.median(outcomes)), "maxDD": float(drawdowns.max()),
-                "var95": float(np.percentile(outcomes, 5)),
-                "cvar95": float(outcomes[outcomes <= np.percentile(outcomes, 5)].mean())}
+        steps = _log_steps(mode, simulations, max_steps, rng,
+                           log_ret=log_ret, drift=drift, sigma=adj_sigma)
+        price = entry * np.exp(np.cumsum(steps, axis=1))
+        stop_hit = price <= stop_loss if sign > 0 else price >= stop_loss
+        target_hit = price >= target if sign > 0 else price <= target
+        stop_at, target_at = _first_true(stop_hit), _first_true(target_hit)
+        stopped = (stop_at < max_steps) & (stop_at <= target_at)
+        won = (target_at < max_steps) & (target_at < stop_at)
+        outcomes = np.where(stopped, -1.0, np.where(won, reward_r, sign * (price[:, -1] - entry) / risk))
+        # drawdown only counts while the trade is open
+        exit_at = np.minimum(np.where(stopped, stop_at, np.where(won, target_at, max_steps - 1)), max_steps - 1)
+        peak = np.maximum.accumulate(np.maximum(price, entry), axis=1)
+        dd = np.where(np.arange(max_steps) <= exit_at[:, None], (peak - price) / peak, 0.0)
+        return {"winProb": float((outcomes > 0).mean()), "expectedR": float(outcomes.mean()),
+                "medianR": float(np.median(outcomes)), "maxDD": float(dd.max()),
+                "var95": float(np.percentile(outcomes, 5))}
 
     gbm = run_paths("gbm")
     boot = run_paths("bootstrap")
@@ -123,6 +127,7 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
 # ---------------------------------------------------------------------------
 # Bayesian engine (likelihood-ratio evidence + Beta-Binomial posteriors)
 
+# name -> (P(evidence | trade wins), P(evidence | trade loses)); the likelihood ratio is their quotient.
 LR_FACTORS = {
     "agentAgreement>=0.8": (0.75, 0.35), "agentAgreement>=0.6": (0.60, 0.45), "agentAgreement<0.6": (0.35, 0.65),
     "score>=85": (0.80, 0.25), "score>=75": (0.60, 0.40), "score<75": (0.35, 0.60),
@@ -138,45 +143,27 @@ def bayesian_posterior(features: dict[str, Any], prior: float = 0.50,
     odds = prior / (1 - prior)
     factors: list[dict[str, Any]] = []
 
-    def add(name: str, lr: float) -> None:
-        lr = float(np.clip(lr, 0.1, 10.0))
+    def add(name: str) -> None:
+        nonlocal odds
+        p_win, p_lose = LR_FACTORS[name]
+        lr = float(np.clip(p_win / p_lose, 0.1, 10.0))
         factors.append({"name": name, "lr": round(lr, 3),
                         "direction": "SUPPORTS" if lr > 1 else "OPPOSES"})
-        nonlocal odds
         odds *= lr
 
     agreement = float(features.get("agentAgreement", 0.5))
-    if agreement >= 0.8:
-        add("agentAgreement>=0.8", 0.75 / 0.35)
-    elif agreement >= 0.6:
-        add("agentAgreement>=0.6", 0.60 / 0.45)
-    else:
-        add("agentAgreement<0.6", 0.35 / 0.65)
+    add("agentAgreement>=0.8" if agreement >= 0.8 else "agentAgreement>=0.6" if agreement >= 0.6
+        else "agentAgreement<0.6")
     score = float(features.get("score", 0))
-    if score >= 85:
-        add("score>=85", 0.80 / 0.25)
-    elif score >= 75:
-        add("score>=75", 0.60 / 0.40)
-    else:
-        add("score<75", 0.35 / 0.60)
+    add("score>=85" if score >= 85 else "score>=75" if score >= 75 else "score<75")
     tradeability = float(features.get("tradeability", 50))
-    if tradeability >= 75:
-        add("tradeability>=75", 0.72 / 0.38)
-    elif tradeability >= 55:
-        add("tradeability>=55", 0.55 / 0.48)
-    else:
-        add("tradeability<55", 0.30 / 0.65)
+    add("tradeability>=75" if tradeability >= 75 else "tradeability>=55" if tradeability >= 55
+        else "tradeability<55")
     rr = float(features.get("rr", 0))
-    if rr >= 3:
-        add("rr>=3", 0.72 / 0.30)
-    elif rr >= 2:
-        add("rr>=2", 0.62 / 0.40)
-    elif rr >= 1.5:
-        add("rr>=1.5", 0.52 / 0.48)
-    elif rr > 0:
-        add("rr>0", 0.30 / 0.65)
+    if rr > 0:  # no R:R is no evidence either way
+        add("rr>=3" if rr >= 3 else "rr>=2" if rr >= 2 else "rr>=1.5" if rr >= 1.5 else "rr>0")
     if features.get("riskRejected"):
-        add("riskRejected", 0.15 / 0.80)
+        add("riskRejected")
     posterior = float(np.clip(odds / (1 + odds), 0.01, 0.99))
     approved = posterior >= min_posterior
     penalty = min(15, round((min_posterior - posterior) * 60)) if not approved else 0
@@ -191,6 +178,38 @@ def bayesian_posterior(features: dict[str, Any], prior: float = 0.50,
 
 def _normal_cdf(x: float) -> float:
     return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def _chi2_sf_5(q: float) -> float:
+    """P(chi-square with 5 degrees of freedom > q), closed form (no scipy import)."""
+    if q <= 0:
+        return 1.0
+    h = q / 2.0
+    return math.erfc(math.sqrt(h)) + math.exp(-h) * (2.0 * math.sqrt(h / math.pi) + 4.0 * h ** 1.5 / (3.0 * math.sqrt(math.pi)))
+
+
+def _ljung_box(ret: np.ndarray, lags: int = 5) -> tuple[float, float]:
+    """Ljung-Box Q and its p-value (chi-square, `lags` = 5 degrees of freedom)."""
+    n = ret.size
+    denom = float((ret ** 2).sum())
+    acf = [float((ret[k:] * ret[:-k]).sum() / denom) if denom > 0 else 0.0 for k in range(1, lags + 1)]
+    q = n * (n + 2) * sum(rho ** 2 / (n - k) for k, rho in zip(range(1, lags + 1), acf, strict=True))
+    return q, _chi2_sf_5(q)
+
+
+def _variance_ratio(ret: np.ndarray, q: int = 5) -> tuple[float, float]:
+    """Lo-MacKinlay variance ratio on overlapping q-bar sums, and its two-sided p-value.
+
+    Overlapping sums need the variance 2(2q-1)(q-1)/(3qn); the non-overlapping
+    2(q-1)/(qn) is about 3x too small and calls pure noise "significant" ~26% of the time.
+    """
+    n = ret.size
+    sums = np.convolve(ret, np.ones(q), mode="valid")
+    var_q = float(sums.var(ddof=1)) if sums.size > 2 else 0.0
+    var_1 = float(ret.var(ddof=1)) or 1e-12
+    vr = var_q / (q * var_1)
+    z = (vr - 1) / math.sqrt(2 * (2 * q - 1) * (q - 1) / (3 * q * n))
+    return vr, 2 * (1 - _normal_cdf(abs(z)))
 
 
 def statistical_validate(candles: dict[str, Any], direction: str, score: float, *,
@@ -224,22 +243,11 @@ def statistical_validate(candles: dict[str, Any], direction: str, score: float, 
     record("trendSignificance", 2.0, (p_val < significance and np.sign(slope) == sign) or None,
             round(t_stat, 3), round(p_val, 5))
     # 3 Ljung-Box
-    acf = []
-    for k in range(1, 6):
-        r = ret[:-k]
-        denom = float((ret ** 2).sum())
-        acf.append(float((ret[k:] * r).sum() / denom) if denom > 0 else 0.0)
     n = ret.size
-    q = n * (n + 2) * sum(rho ** 2 / (n - k) for k, rho in zip(range(1, 6), acf, strict=False))
-    p_lb = 1 - _normal_cdf(np.sqrt(q / 5)) if q > 0 else 1.0
-    record("ljungBox", 1.0, p_lb < significance or None, round(q, 3), round(p_lb, 5))
+    q_lb, p_lb = _ljung_box(ret)
+    record("ljungBox", 1.0, p_lb < significance or None, round(q_lb, 3), round(p_lb, 5))
     # 4 variance ratio
-    sums5 = np.convolve(ret, np.ones(5), mode="valid")
-    var5 = float(sums5.var(ddof=1)) if sums5.size > 2 else 0.0
-    var1 = float(ret.var(ddof=1)) or 1e-12
-    vr = var5 / (5 * var1)
-    vr_z = (vr - 1) / np.sqrt(2 * 4 / (n * 5))
-    p_vr = 2 * (1 - _normal_cdf(abs(vr_z)))
+    vr, p_vr = _variance_ratio(ret)
     record("varianceRatio", 1.5, p_vr < significance or None, round(vr, 3), round(p_vr, 5))
     # 5 runs test
     med = float(np.median(closes[-50:]))
@@ -292,7 +300,14 @@ def statistical_validate(candles: dict[str, Any], direction: str, score: float, 
 
 def walk_forward(history: list[dict[str, Any]], *, min_samples: int = 20,
                  min_wfe: float = 0.35) -> dict[str, Any]:
-    """In-sample/out-of-sample Sharpe split on closed outcomes (pnlR)."""
+    """In-sample/out-of-sample Sharpe split on closed outcomes (pnlR).
+
+    Outcomes are put in chronological order here (`closedAt`, stable, so rows
+    without it keep their given order). The database returns newest-first, and
+    an unsorted split would make the "in-sample" window the most recent trades
+    and the "recent win rate" the oldest ones.
+    """
+    history = sorted(history, key=lambda o: o.get("closedAt") or 0)
     if len(history) < min_samples:
         return {"sufficient": False, "wfe": None, "robust": False, "needsRecalibration": False,
                 "penalty": 0, "note": f"{len(history)}/{min_samples} outcomes", "adjustments": {}}
