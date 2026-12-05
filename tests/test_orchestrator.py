@@ -71,3 +71,19 @@ def test_analyze_symbol_regime_translation_is_sane(orchestrator: Orchestrator) -
         "TREND_CONTINUATION", "MEAN_REVERSION", "DEFENSIVE_SELECTIVE",
     }
     assert isinstance(strategy.get("confidenceMultiplier"), float)
+
+
+def test_targets_report_the_pipelines_own_take_profit() -> None:
+    # The displayed TP, the signal's R:R and what Monte Carlo tests must be one
+    # and the same trade. Previously three invented R-multiples (closing 130% of
+    # the position) were shown instead of the pipeline's validated take-profit.
+    from contracts.signals import Levels
+    from orchestrator.engine import targets_from_levels
+
+    long_lv = Levels(entry=1.1000, stop_loss=1.0950, take_profit=1.1120)
+    assert targets_from_levels(long_lv) == [{"price": 1.112, "rr": 2.4, "closePct": 100}]
+
+    short_lv = Levels(entry=1.1000, stop_loss=1.1050, take_profit=1.0900)
+    (t,) = targets_from_levels(short_lv)
+    assert t["price"] == 1.09 and t["rr"] == short_lv.risk_reward == 2.0
+    assert sum(x["closePct"] for x in targets_from_levels(short_lv)) == 100

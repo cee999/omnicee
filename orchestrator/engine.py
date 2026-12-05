@@ -25,7 +25,7 @@ import numpy as np
 from agents.registry import build_agents
 from config import Settings
 from contracts.market import Candle, MarketSnapshot, Series
-from contracts.signals import Direction
+from contracts.signals import Direction, Levels
 from engines.pipeline import (
     OpportunityRanker,
     build_trade_plan,
@@ -56,6 +56,17 @@ from services.db import Database
 from .audit import AuditTrail
 
 log = logging.getLogger(__name__)
+
+
+def targets_from_levels(levels: Levels) -> list[dict[str, Any]]:
+    """The pipeline's own take-profit, reported exactly as validated.
+
+    The pipeline sets one target and derives `risk_reward` from it. Reporting
+    anything else (invented R-multiples) makes the displayed TP, the signal's
+    R:R and the price the Monte Carlo validator tests disagree with each other.
+    """
+    return [{"price": round(float(levels.take_profit), 6),
+             "rr": float(levels.risk_reward), "closePct": 100}]
 
 
 class Orchestrator:
@@ -328,10 +339,7 @@ class Orchestrator:
             lv = result.signal.levels
             entry, stop = float(lv.entry), float(lv.stop_loss)
             rr = float(lv.risk_reward) if lv.risk_reward else None
-            sign = 1.0 if direction is Direction.LONG else -1.0
-            risk = abs(entry - stop)
-            targets = [{"price": round(entry + sign * rr_val * risk, 6), "rr": rr_val, "closePct": pct}
-                       for rr_val, pct in ((1.5, 50), (2.0, 50), (3.0, 30))]
+            targets = targets_from_levels(lv)
             plan_method = "PIPELINE_LEVELS"
         elif direction is not Direction.FLAT and session.get("allowed"):
             price_now = self.fm.store.last_prices.get(symbol, {}).get("price") or float(candles[-1]["close"])
