@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 516 tests at last update
+ruff check . && python -m pytest -q            # 555 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -42,6 +42,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `PatternAgent._harmonics` rewritten: alternating zigzag swings, D measured from A in units of XA, direction taken from D (low = buy, high = sell), D must be <= 20 bars old and price still at D | The old code measured `|D-X|/|XA|` (wrong for all four patterns) and set `bullish = A < X` (the sell side). Textbook Gartleys were never detected; the shapes it did accept scored long on a swing HIGH. Tests: 4 patterns x 2 directions, the old inverted geometry, stale / ran-away / broken-through / thin data; mutation-checked |
 | (this) | `orchestrator.engine.targets_from_levels`: signals built from pipeline levels now report the pipeline's own take-profit (one target, `closePct` 100, `rr` = its real R:R) | They were replaced with invented 1.5R / 2R / 3R targets closing 130% of the position. The dashboard's TP and `/api/v1` `targets[0].rr` therefore contradicted the signal's own `rr`, and Monte Carlo validated a trade the pipeline never proposed |
 | (this) | Removed `time_cycles`, `relative_strength` (no callers anywhere), the dead `warmup` argument of `indicators._nan_head` | Dead code a buyer would have to read past. `time_cycles` is in git history if a time-of-day feature is ever wired in |
+| (this) | Gate verdicts explain themselves: `wait_reasons` (orchestrator) adds the gold desk's `blockReasons` to `blockedReasons`; `institutional_gates` rejects a directional signal with no usable R:R and tolerates `rr=None`; gold-desk soft blocks for consecutive losses now carry a reason. 39 table-driven tests for `institutional_gates`, `select_strategy`, `evaluate_gold_desk`, `intermarket_check` | The gold desk could block a signal every other gate approved and the WAIT went out with an empty `blockedReasons` (breaks rule 4). The R:R check was skipped when R:R was 0/None. The four decision functions had no tests at all |
 
 ## Auth policy (what is open vs. gated)
 
@@ -72,13 +73,6 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 5. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
-
-6. **`engines/pipeline.py` decision gates have no tests.** `institutional_gates`,
-   `select_strategy`, `evaluate_gold_desk` and `intermarket_check` decide whether a
-   signal fires and are exercised only indirectly. `institutional_gates` also skips its
-   R:R check when `rr` is 0/None (`if rr and rr < min_rr`); today a missing plan is still
-   rejected through `risk_approved`, but the gate itself should not depend on that. Write
-   table-driven tests first, then tighten.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
