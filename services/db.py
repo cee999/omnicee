@@ -344,18 +344,37 @@ class Database:
             log.exception("delete_session failed")
 
     # ------------------------------------------------------------- outcomes
-    def save_outcome(self, doc: dict[str, Any]) -> dict[str, Any] | None:
+    def save_outcome(self, doc: dict[str, Any]) -> tuple[dict[str, Any] | None, bool]:
+        """Record a closed trade once. Returns ``(stored_doc, created)``.
+
+        ``$setOnInsert`` on the unique ``signalId`` makes the first writer win
+        atomically: a retry or a concurrent duplicate gets the stored outcome back
+        with ``created=False`` instead of overwriting it, so callers can avoid
+        counting the same trade twice. ``(None, False)`` means the store failed.
+        """
         db = self._db()
         if db is None:
-            return None
+            return None, False
         doc = dict(doc)
         doc["closedAt"] = doc.get("closedAt") or _now()
         try:
             q = {"signalId": doc["signalId"]} if doc.get("signalId") else {"patternKey": doc["patternKey"], "closedAt": doc["closedAt"]}
-            db.trade_outcomes.update_one(q, {"$set": doc}, upsert=True)
-            return doc
+            res = db.trade_outcomes.update_one(q, {"$setOnInsert": doc}, upsert=True)
+            if res.upserted_id is not None:
+                return doc, True
+            return db.trade_outcomes.find_one(q, {"_id": 0}), False
         except Exception:
             log.exception("save_outcome failed")
+            return None, False
+
+    def get_signal(self, signal_id: str) -> dict[str, Any] | None:
+        db = self._db()
+        if db is None:
+            return None
+        try:
+            return db.signals.find_one({"id": signal_id}, {"_id": 0})
+        except Exception:
+            log.exception("get_signal failed")
             return None
 
     def save_risk_state(self, state: dict[str, Any]) -> None:

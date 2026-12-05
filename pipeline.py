@@ -220,7 +220,7 @@ async def analyse(
         )
 
     # ---- stage 6: calibration ---------------------------------------------------
-    probability = deps.calibrator.probability(consensus.raw_score)
+    probability = deps.calibrator.probability(abs(consensus.raw_score))  # trained on strength
     cal_report = deps.calibrator.report
     data_quality["calibration"] = cal_report.as_dict()
     timer.stage("calibration")

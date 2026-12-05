@@ -55,12 +55,20 @@ class FakeDB(_StubDB):
     def __init__(self) -> None:
         super().__init__()
         self.outcomes: list[dict] = []
+        self.signals: dict[str, dict] = {}
         self.pushes: list[tuple[str, dict]] = []
         self.unpushed: list[tuple[str, str]] = []
 
+    def get_signal(self, signal_id):
+        return self.signals.get(signal_id)
+
     def save_outcome(self, doc):
+        """First writer wins on signalId, like the real unique-index upsert."""
+        for existing in self.outcomes:
+            if existing["signalId"] == doc["signalId"]:
+                return existing, False
         self.outcomes.append(doc)
-        return {**doc, "id": "o1"}
+        return doc, True
 
     def save_push_subscription(self, user, sub): self.pushes.append((user, sub))
     def remove_push_subscription(self, user, endpoint): self.unpushed.append((user, endpoint))
@@ -203,7 +211,7 @@ def test_outcome_is_recorded_once_and_feeds_the_engine(env):
     r = env.c.post("/api/outcomes", headers=DASH,
                    json={"signalId": "sig-1", "outcome": "win", "pnlPct": 1.5})
     assert r.status_code == 200 and r.json()["ok"] is True
-    assert env.db.outcomes == [{"signalId": "sig-1", "outcome": "WIN"}]
+    assert env.db.outcomes == [{"signalId": "sig-1", "outcome": "WIN", "pnlPct": 1.5}]
     assert env.engine.recorded == [("WIN", 1.5)]
 
 
@@ -215,6 +223,45 @@ def test_a_rejected_outcome_leaves_nothing_behind(env, raw):
     r = env.c.post("/api/outcomes", headers={**DASH, "content-type": "application/json"}, content=raw)
     assert r.status_code == 422
     assert env.db.outcomes == [] and env.engine.recorded == []
+
+
+def test_a_repeated_outcome_is_acknowledged_but_not_counted_twice(env):
+    body = {"signalId": "sig-1", "outcome": "LOSS", "pnlPct": -1.0}
+    first = env.c.post("/api/outcomes", headers=DASH, json=body)
+    again = env.c.post("/api/outcomes", headers=DASH, json=body)
+    assert first.status_code == again.status_code == 200
+    assert "duplicate" not in first.json() and again.json()["duplicate"] is True
+    assert env.engine.recorded == [("LOSS", -1.0)]          # one loss, not two
+
+
+def test_a_conflicting_outcome_is_refused_and_changes_nothing(env):
+    env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-1", "outcome": "WIN"})
+    r = env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-1", "outcome": "LOSS"})
+    assert r.status_code == 409 and "already recorded as WIN" in r.json()["detail"]
+    assert [o["outcome"] for o in env.db.outcomes] == ["WIN"]
+    assert env.engine.recorded == [("WIN", 0.0)]
+
+
+def test_outcome_copies_symbol_and_score_from_the_signal(env):
+    env.db.signals["sig-9"] = {"id": "sig-9", "symbol": "XAUUSD",
+                               "consensus": {"rawScore": -0.62}}
+    env.c.post("/api/outcomes", headers=DASH,
+               json={"signalId": "sig-9", "outcome": "WIN", "pnlR": 1.8})
+    assert env.db.outcomes == [{"signalId": "sig-9", "outcome": "WIN", "pnlR": 1.8,
+                                "symbol": "XAUUSD", "rawScore": -0.62}]
+
+
+def test_outcome_for_an_unknown_signal_is_recorded_without_invented_fields(env):
+    env.c.post("/api/outcomes", headers=DASH, json={"signalId": "ghost", "outcome": "LOSS"})
+    assert env.db.outcomes == [{"signalId": "ghost", "outcome": "LOSS"}]
+    assert env.engine.recorded == [("LOSS", 0.0)]
+
+
+def test_non_finite_pnl_r_is_rejected(env):
+    r = env.c.post("/api/outcomes", headers={**DASH, "content-type": "application/json"},
+                   content='{"signalId":"s","outcome":"WIN","pnlR":Infinity}')
+    assert r.status_code == 422 and env.db.outcomes == []
+    assert any("pnlR" in e["loc"] for e in r.json()["detail"])
 
 
 def test_outcome_without_pnl_moves_only_the_counts(env):
