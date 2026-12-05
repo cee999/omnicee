@@ -87,3 +87,24 @@ def test_targets_report_the_pipelines_own_take_profit() -> None:
     (t,) = targets_from_levels(short_lv)
     assert t["price"] == 1.09 and t["rr"] == short_lv.risk_reward == 2.0
     assert sum(x["closePct"] for x in targets_from_levels(short_lv)) == 100
+
+
+def test_monte_carlo_uses_configured_thresholds_and_a_skipped_run_carries_no_weight(monkeypatch) -> None:
+    # MC_MIN_WIN_PROB / MC_MIN_EXPECTED_R were configurable but never passed on, and a
+    # skipped simulation (no score) still voted a 0 with full weight in the ensemble.
+    seen: dict = {}
+
+    def spy(*args, **kwargs):
+        seen.update(kwargs)
+        return {"approved": True, "simulations": 0, "winProbability": None, "expectedR": None,
+                "riskOfRuin": None, "penalty": 0, "note": "skipped"}
+
+    monkeypatch.setattr("orchestrator.engine.monte_carlo_validate", spy)
+    settings = Settings(SYMBOLS="EURUSD", TIMEFRAMES="M15", MC_MIN_WIN_PROB=0.61, MC_MIN_EXPECTED_R=0.42)
+    store = _StubStore({"M15": _candle_rows("EURUSD", "M15")})
+    orch = Orchestrator(settings, EventBus(), None, _StubFeedManager(store), None, None, None)
+    result = asyncio.run(orch._analyze_symbol("EURUSD", []))
+
+    assert seen["min_win_prob"] == 0.61 and seen["min_expected_r"] == 0.42
+    layer = next(x for x in result["engines"]["ensemble"]["layers"] if x["name"] == "monteCarlo")
+    assert layer["present"] is False

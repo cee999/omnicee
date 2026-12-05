@@ -381,7 +381,9 @@ class Orchestrator:
         mc = monte_carlo_validate(candles_dict, dir_str, entry or float(candles[-1]["close"]),
                                   stop or float(candles[-1]["close"]) * 0.99,
                                   [t["price"] for t in targets] or [float(candles[-1]["close"])],
-                                  simulations=self.cfg.MC_SIMULATIONS)
+                                  simulations=self.cfg.MC_SIMULATIONS,
+                                  min_win_prob=self.cfg.MC_MIN_WIN_PROB,
+                                  min_expected_r=self.cfg.MC_MIN_EXPECTED_R)
         bayes = bayesian_posterior(
             {"agentAgreement": consensus.agreement, "score": score,
              "tradeability": regime_legacy["tradeability"],
@@ -395,7 +397,8 @@ class Orchestrator:
                           min_samples=self.cfg.WF_MIN_SAMPLES, min_wfe=self.cfg.WF_MIN_WFE)
         ensemble = ensemble_gate({
             "monteCarlo": {"approved": mc["approved"], "score": (mc.get("winProbability") or 0) * 100,
-                           "penalty": mc.get("penalty", 0)},
+                           "penalty": mc.get("penalty", 0),
+                           "present": mc.get("winProbability") is not None},  # no simulation -> no vote, not a 0
             "bayesian": {"approved": bayes["approved"], "score": bayes["posterior"] * 100,
                          "penalty": bayes.get("penalty", 0)},
             "statistical": {"approved": stat["approved"], "score": stat["compositeScore"],

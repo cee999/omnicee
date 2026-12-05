@@ -20,8 +20,29 @@ log = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # Monte Carlo (GBM + iid bootstrap + block bootstrap)
 
-def _normal(n: int, rng: np.random.Generator) -> np.ndarray:
-    return rng.standard_normal(n)
+_BLOCK = 5  # bars per block in the block bootstrap
+
+
+def _log_steps(mode: str, sims: int, steps: int, rng: np.random.Generator, *,
+               log_ret: np.ndarray, drift: float, sigma: float) -> np.ndarray:
+    """(sims, steps) matrix of per-bar log returns under one return model."""
+    if mode == "gbm":
+        # `drift` is already a mean LOG return, so no Ito (-sigma^2/2) correction.
+        return drift + sigma * rng.standard_normal((sims, steps))
+    if mode == "bootstrap":
+        return log_ret[rng.integers(log_ret.size, size=(sims, steps))]
+    # Block bootstrap: consecutive runs of real returns, kept in order, so
+    # volatility clustering survives (averaging a block into one step would
+    # shrink volatility by sqrt(block) and understate risk).
+    blocks = -(-steps // _BLOCK)
+    starts = rng.integers(0, log_ret.size - _BLOCK + 1, size=(sims, blocks))
+    idx = starts[:, :, None] + np.arange(_BLOCK)
+    return log_ret[idx].reshape(sims, blocks * _BLOCK)[:, :steps]
+
+
+def _first_true(mask: np.ndarray) -> np.ndarray:
+    """Index of the first True per row; the row length if there is none."""
+    return np.where(mask.any(axis=1), mask.argmax(axis=1), mask.shape[1])
 
 
 def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
@@ -29,7 +50,13 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
                          simulations: int = 5000, max_steps: int = 200,
                          min_win_prob: float = 0.55, min_expected_r: float = 0.3,
                          max_risk_of_ruin: float = 0.15, seed: int | None = None) -> dict[str, Any]:
-    """Path-simulate SL/target outcomes under three return models."""
+    """Path-simulate stop/target outcomes under three return models.
+
+    Every outcome is in R (multiples of the initial risk): a stop is -1R, the
+    target is +reward/risk, and a trade still open after `max_steps` bars is
+    marked to market. `min_expected_r` is therefore an expectancy in R. The
+    nearest target is the one traded.
+    """
     closes = np.asarray(candles.get("close", []), dtype=float)
     if closes.size < 50 or not targets or stop_loss <= 0 or entry <= 0:
         return {"approved": True, "simulations": 0, "winProbability": None,
@@ -52,49 +79,26 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
 
     rng = np.random.default_rng(seed)
     sign = 1.0 if direction.upper() in ("LONG", "BUY") else -1.0
+    target = min(targets) if sign > 0 else max(targets)
+    reward_r = sign * (target - entry) / risk
 
     def run_paths(mode: str) -> dict[str, float]:
-        wins = 0
-        outcomes = np.empty(simulations)
-        drawdowns = np.empty(simulations)
-        n_ret = log_ret.size
-        for i in range(simulations):
-            price = entry
-            peak = entry
-            max_dd = 0.0
-            outcome = 0.0
-            for _ in range(max_steps):
-                if mode == "gbm":
-                    z = _normal(1, rng)[0]
-                    price *= np.exp((drift - adj_sigma ** 2 / 2) + adj_sigma * z)
-                elif mode == "bootstrap":
-                    price *= np.exp(log_ret[rng.integers(n_ret)])
-                else:  # block bootstrap
-                    start = rng.integers(max(1, n_ret - 5))
-                    price *= np.exp(log_ret[start:start + 5].mean())
-                peak = max(peak, price)
-                max_dd = max(max_dd, (peak - price) / peak)
-                hit_sl = (sign > 0 and price <= stop_loss) or (sign < 0 and price >= stop_loss)
-                if hit_sl:
-                    outcome = -risk / entry
-                    break
-                for tp in targets:
-                    if (sign > 0 and price >= tp) or (sign < 0 and price <= tp):
-                        outcome = sign * (tp - entry) / entry
-                        break
-                else:
-                    continue
-                break
-            else:
-                outcome = sign * (price - entry) / entry
-            outcomes[i] = outcome
-            drawdowns[i] = max_dd
-            if outcome > 0:
-                wins += 1
-        return {"winProb": wins / simulations, "expectedR": float(outcomes.mean()),
-                "medianR": float(np.median(outcomes)), "maxDD": float(drawdowns.max()),
-                "var95": float(np.percentile(outcomes, 5)),
-                "cvar95": float(outcomes[outcomes <= np.percentile(outcomes, 5)].mean())}
+        steps = _log_steps(mode, simulations, max_steps, rng,
+                           log_ret=log_ret, drift=drift, sigma=adj_sigma)
+        price = entry * np.exp(np.cumsum(steps, axis=1))
+        stop_hit = price <= stop_loss if sign > 0 else price >= stop_loss
+        target_hit = price >= target if sign > 0 else price <= target
+        stop_at, target_at = _first_true(stop_hit), _first_true(target_hit)
+        stopped = (stop_at < max_steps) & (stop_at <= target_at)
+        won = (target_at < max_steps) & (target_at < stop_at)
+        outcomes = np.where(stopped, -1.0, np.where(won, reward_r, sign * (price[:, -1] - entry) / risk))
+        # drawdown only counts while the trade is open
+        exit_at = np.minimum(np.where(stopped, stop_at, np.where(won, target_at, max_steps - 1)), max_steps - 1)
+        peak = np.maximum.accumulate(np.maximum(price, entry), axis=1)
+        dd = np.where(np.arange(max_steps) <= exit_at[:, None], (peak - price) / peak, 0.0)
+        return {"winProb": float((outcomes > 0).mean()), "expectedR": float(outcomes.mean()),
+                "medianR": float(np.median(outcomes)), "maxDD": float(dd.max()),
+                "var95": float(np.percentile(outcomes, 5))}
 
     gbm = run_paths("gbm")
     boot = run_paths("bootstrap")
