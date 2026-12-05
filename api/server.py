@@ -39,9 +39,22 @@ import time
 from typing import Annotated, Any
 
 import socketio
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from config import get_settings
+from contracts.api_requests import (
+    MAX_EA_TICKS,
+    EaBalanceRequest,
+    EaPricesRequest,
+    EmailRequest,
+    EmailVerify,
+    LogoutRequest,
+    OutcomeRequest,
+    PushSubscribeRequest,
+    PushUnsubscribeRequest,
+    parse_ea_tick,
+)
 from feeds.api_vault import status_report as vault_report
 from feeds.base import supervise
 from feeds.cot import CotFeed, CotReport
@@ -338,38 +351,57 @@ async def api_vault() -> dict[str, Any]:
 # /auth/logout aliases were unused (webapp-react has only ever called the
 # /auth/email/* forms) and /auth/email/logout — the one path the frontend
 # actually calls — was never registered, so logout has been silently 404ing.
-@router.post("/auth/email/request")
-async def auth_email_request(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+def _auth_failure(out: dict[str, Any]) -> JSONResponse:
+    """Service-level auth failure as ``{ok: false, error}`` -- the shape the
+    dashboard reads (``data.error``). ``HTTPException`` would send ``{detail}``,
+    which the login screen cannot show."""
+    return JSONResponse({k: v for k, v in out.items() if k != "status"},
+                        status_code=int(out["status"]))
+
+
+def _session_token(request: Request) -> str:
+    """The caller's session token from ``x-session-token`` or a Bearer header."""
+    token = request.headers.get("x-session-token") or ""
+    if not token:
+        bearer = request.headers.get("authorization") or ""
+        token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+    return token
+
+
+@router.post("/auth/email/request", response_model=None)
+async def auth_email_request(request: Request, body: EmailRequest) -> dict[str, Any] | JSONResponse:
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         raise HTTPException(503, "auth not configured")
     cfg = _cfg(request)
     out = await asyncio.to_thread(  # Brevo HTTP call: up to 10s, must not stall the loop
-        auth.request_otp, str(body.get("email", "")),
-        getattr(request.state, "client_ip", "unknown"))
+        auth.request_otp, body.email, getattr(request.state, "client_ip", "unknown"))
     if out.get("status"):
-        raise HTTPException(out.pop("status"), out.get("error", "rate limited"))
+        return _auth_failure(out)
     if out.get("devCode") and cfg.NODE_ENV == "production" and not cfg.ALLOW_DEV_OTP:
         out.pop("devCode", None)
     return out
 
 
-@router.post("/auth/email/verify")
-async def auth_email_verify(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+@router.post("/auth/email/verify", response_model=None)
+async def auth_email_verify(request: Request, body: EmailVerify) -> dict[str, Any] | JSONResponse:
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         raise HTTPException(503, "auth not configured")
-    out = await asyncio.to_thread(auth.verify_otp, str(body.get("email", "")), str(body.get("code", "")))
+    out = await asyncio.to_thread(auth.verify_otp, body.email, body.code)
     if out.get("status"):
-        raise HTTPException(out.pop("status"), out.get("error", "verification failed"))
+        return _auth_failure(out)
     return out
 
 
 @router.post("/auth/email/logout")
-async def auth_email_logout(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+async def auth_email_logout(request: Request, body: LogoutRequest | None = None) -> dict[str, Any]:
+    """Revoke the caller's session. The dashboard sends the token in a header and
+    no body; a body token is also honoured."""
     auth = getattr(request.app.state, "auth", None)
-    if auth:
-        await asyncio.to_thread(auth.logout, body.get("token"))
+    token = (body.token if body else None) or _session_token(request)
+    if auth and token:
+        await asyncio.to_thread(auth.logout, token)
     return {"ok": True}
 
 
@@ -403,36 +435,29 @@ async def push_public_key(request: Request) -> dict[str, Any]:
 def _push_user(request: Request) -> str:
     """Stable id for the caller: session email when present, else 'shared'."""
     auth = getattr(request.app.state, "auth", None)
-    token = request.headers.get("x-session-token") or ""
-    if not token:
-        bearer = request.headers.get("authorization") or ""
-        token = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+    token = _session_token(request)
     email = auth.session_email(token) if (auth and token) else None
     return email or "shared"
 
 
 @router.post("/push/subscribe")
-async def push_subscribe(request: Request, body: dict[str, Any]) -> dict[str, Any]:
-    sub = body.get("subscription") if isinstance(body.get("subscription"), dict) else body
-    endpoint = str(sub.get("endpoint", ""))
-    if not endpoint.startswith("https://") or not isinstance(sub.get("keys"), dict):
-        raise HTTPException(422, "a valid PushSubscription (https endpoint + keys) is required")
+async def push_subscribe(request: Request, body: PushSubscribeRequest) -> dict[str, Any]:
     db = _db(request)
     if db is None:
         raise HTTPException(503, "persistence disabled")
     user = await asyncio.to_thread(_push_user, request)
-    await asyncio.to_thread(db.save_push_subscription, user, sub)
+    await asyncio.to_thread(db.save_push_subscription, user,
+                            body.subscription.model_dump(exclude_none=True))
     return {"ok": True}
 
 
 @router.post("/push/unsubscribe")
-async def push_unsubscribe(request: Request, body: dict[str, Any]) -> dict[str, Any]:
-    endpoint = str(body.get("endpoint", ""))
+async def push_unsubscribe(request: Request, body: PushUnsubscribeRequest) -> dict[str, Any]:
     db = _db(request)
-    if db is None or not endpoint:
-        raise HTTPException(422, "endpoint required")
+    if db is None:
+        raise HTTPException(503, "persistence disabled")
     user = await asyncio.to_thread(_push_user, request)
-    await asyncio.to_thread(db.remove_push_subscription, user, endpoint)
+    await asyncio.to_thread(db.remove_push_subscription, user, body.endpoint)
     return {"ok": True}
 
 
@@ -526,66 +551,54 @@ async def outcomes(request: Request, limit: int = 200) -> dict[str, Any]:
 
 
 @router.post("/outcomes")
-async def record_outcome(request: Request, body: dict[str, Any]) -> dict[str, Any]:
+async def record_outcome(request: Request, body: OutcomeRequest) -> dict[str, Any]:
+    # Everything is validated by the model before anything is written, so a
+    # rejected request can never leave a half-recorded outcome behind.
     db = _db(request)
-    signal_id = str(body.get("signalId", "")).strip()
-    outcome = str(body.get("outcome", "")).upper()
-    if not signal_id or outcome not in ("WIN", "LOSS", "BE"):
-        raise HTTPException(422, "signalId and outcome (WIN|LOSS|BE) required")
     if db is None:
         raise HTTPException(503, "persistence disabled")
-    doc = await asyncio.to_thread(db.save_outcome, {"signalId": signal_id, "outcome": outcome})
+    doc = await asyncio.to_thread(
+        db.save_outcome, {"signalId": body.signalId, "outcome": body.outcome})
     engine = _engine(request)
     if doc is not None and engine is not None:
-        try:
-            pnl_pct = float(body.get("pnlPct") or 0.0)
-        except (TypeError, ValueError):
-            raise HTTPException(422, "pnlPct must be a number") from None
         # pnlPct is optional; when absent only the streak/trade count move.
-        await asyncio.to_thread(engine.record_outcome, outcome, pnl_pct)
+        await asyncio.to_thread(engine.record_outcome, body.outcome, body.pnlPct or 0.0)
     return {"ok": doc is not None, "outcome": doc}
 
 
 # -------------------------------------------------------- MT5 EA bridge
-def _require_ea_secret(request: Request, secret: str | None) -> None:
+def _require_ea_secret(request: Request,
+                       x_ea_secret: Annotated[str | None, Header()] = None) -> None:
+    """Route dependency: runs before the body is validated, so an unauthenticated
+    caller gets 401 and never learns anything about the payload shape."""
     expected = _cfg(request).EA_SECRET
     if not expected:
         raise HTTPException(503, "EA_SECRET not configured")
-    if not secret or not timing_safe_eq(secret, expected):
+    if not x_ea_secret or not timing_safe_eq(x_ea_secret, expected):
         raise HTTPException(401, "invalid EA secret")
 
 
-@router.post("/ea/balance")
-async def ea_balance(request: Request, body: dict[str, Any],
-                     x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+@router.post("/ea/balance", dependencies=[Depends(_require_ea_secret)])
+async def ea_balance(request: Request, body: EaBalanceRequest) -> dict[str, Any]:
     """MT5 EA account sync — gates and sizing run on the real balance."""
-    _require_ea_secret(request, x_ea_secret)
     engine = _engine(request)
     if engine is None:
         raise HTTPException(503, "engine disabled")
-    try:
-        balance = float(body.get("balance") or 0.0)
-        equity = float(body.get("equity") or 0.0)
-    except (TypeError, ValueError):
-        raise HTTPException(422, "balance and equity must be numbers") from None
-    if balance <= 0:
-        raise HTTPException(422, "balance must be positive")
-    await asyncio.to_thread(engine.sync_balance, balance)
+    await asyncio.to_thread(engine.sync_balance, body.balance)
+    # Unreported figures stay None; nothing is defaulted to 0.
     engine.account_state = {
-        "balance": balance, "equity": equity,
-        "margin": body.get("margin"), "freeMargin": body.get("freeMargin"),
+        "balance": body.balance, "equity": body.equity,
+        "margin": body.margin, "freeMargin": body.freeMargin,
         "atMs": int(time.time() * 1000),
     }
-    await engine.bus.emit("balance", {"balance": balance, "equity": equity,
+    await engine.bus.emit("balance", {"balance": body.balance, "equity": body.equity,
                                       "source": "mt5_ea", "at": engine.account_state["atMs"]})
-    return {"ok": True, "balance": balance}
+    return {"ok": True, "balance": body.balance}
 
 
-@router.get("/ea/signals")
-async def ea_signals(request: Request,
-                     x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
+@router.get("/ea/signals", dependencies=[Depends(_require_ea_secret)])
+async def ea_signals(request: Request) -> dict[str, Any]:
     """Latest executable signals for the MT5 EA poller."""
-    _require_ea_secret(request, x_ea_secret)
     db = _db(request)
     rows = await asyncio.to_thread(db.get_signals, limit=20) if db else []
     now = time.time() * 1000
@@ -599,32 +612,32 @@ async def ea_signals(request: Request,
             "note": None if fresh else "no validated signals in the last 10 minutes"}
 
 
-@router.post("/ea/prices")
-async def ea_prices(request: Request, body: dict[str, Any],
-                    x_ea_secret: Annotated[str | None, Header()] = None) -> dict[str, Any]:
-    """Broker tick push from the MT5 EA (source rank 100 — beats every feed)."""
-    _require_ea_secret(request, x_ea_secret)
+@router.post("/ea/prices", dependencies=[Depends(_require_ea_secret)])
+async def ea_prices(request: Request, body: EaPricesRequest) -> dict[str, Any]:
+    """Broker tick push from the MT5 EA (source rank 100 — beats every feed).
+
+    ``accepted`` = handed to the quote-integrity guard, which may still reject a
+    tick (see ``/api/health`` -> ``quoteGuard``). ``rejected`` = rows that could not
+    be read as a tick or name a symbol this deployment does not track.
+    """
     fm = _fm(request)
     if fm is None:
         raise HTTPException(503, "engine disabled")
-    rows = body.get("prices")
-    if not isinstance(rows, list) or not rows:
-        raise HTTPException(422, "prices array required")
+    tracked = {sym.upper() for sym in _cfg(request).symbols}
+    rows = body.prices[:MAX_EA_TICKS]
     accepted = 0
-    for row in rows[:100]:
-        sym = str(row.get("symbol", "")).upper()
-        try:
-            price = float(row.get("price"))
-        except (TypeError, ValueError):
+    untracked: set[str] = set()
+    for row in rows:
+        tick = parse_ea_tick(row)
+        if tick is None:
             continue
-        if not sym or price <= 0:
+        if tick.symbol not in tracked:
+            untracked.add(tick.symbol)
             continue
-        bid = row.get("bid")
-        ask = row.get("ask")
-        await fm.on_price(sym, price, "mt5_ea",
-                          bid=float(bid) if bid else None, ask=float(ask) if ask else None)
+        await fm.on_price(tick.symbol, tick.price, "mt5_ea", bid=tick.bid, ask=tick.ask)
         accepted += 1
-    return {"ok": True, "accepted": accepted}
+    return {"ok": True, "accepted": accepted, "rejected": len(rows) - accepted,
+            "ignored": len(body.prices) - len(rows), "untrackedSymbols": sorted(untracked)[:10]}
 
 
 # ------------------------------------------------------------ socket bridge

@@ -21,6 +21,7 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from config import Settings, get_settings
@@ -258,6 +259,21 @@ async def v1_error_handler(request: Request, exc: V1Error) -> JSONResponse:
         content={"error": exc.code, "message": exc.message,
                  "requestId": getattr(request.state, "request_id", None)},
         headers=exc.headers)
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 with the problem locations and messages only.
+
+    FastAPI's default handler echoes the rejected ``input`` back. For a body
+    holding ``NaN`` or ``Infinity`` that echo is not valid JSON, so the response
+    itself crashed into a 500 instead of the 422 the caller earned. Echoing input
+    would also reflect secrets a client put in a wrong field.
+    """
+    return JSONResponse(
+        status_code=422,
+        content={"detail": [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]}
+                            for e in exc.errors()]})
+
 
 from .system import router as system_router  # noqa: E402
 

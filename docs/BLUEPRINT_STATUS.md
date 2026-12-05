@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 356 tests at last update
+ruff check . && python -m pytest -q            # 500 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -34,7 +34,11 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Feed resilience: Binance no-tick watchdog, jittered exponential reconnect (`Backoff`, reset on a real tick), Deriv watchdog window reset per connection, crashed feed tasks restarted by `supervise()` | A silent half-open Binance socket never reconnected; Deriv carried the last connection's tick time over and could reconnect-loop; a feed task killed by an unexpected exception stayed dead silently; Binance retried every 3 s forever even with no Binance symbols configured |
 | (this) | Weekly market calendar (`services/market_hours.py`): `/api/v1` quotes gain `marketOpen` + `closureExplainsAge`, `/status` gains `symbolsStaleUnexplained` (all additive) | A closed market and a dead feed both read `stale`. A closure now explains a gap only if the feed was alive up to the close; holidays and the daily break are deliberately not modelled |
 | (this) | Socket.IO connect gate covered by tests; socket state wired in `lifespan` instead of only inside `start_backend`; refusals use `socketio.exceptions.ConnectionRefusedError` | The gate (same policy as REST: open only with `PUBLIC_DASHBOARD_READ`, else app token or session via the client `auth` payload) already existed but was untested, and in engine-less mode (`DISABLE_ENGINE=1`) every socket was refused as "service starting" because the state it reads was never set. Verified end to end with a real client: no/bad token refused, good token connects and receives `engine_ready: false` |
+| (this) | Typed request bodies for every mutating route (`contracts/api_requests.py`); finite-number validation; sanitised 422 handler; EA secret checked as a dependency before the body | **Five shipped defects found while typing the bodies:** (1) `/api/ea/prices` read a `price` field the EA never sends (it sends `bid`/`ask`), so every broker tick was silently dropped with HTTP 200 and `accepted: 0` since the Node port -- the highest-ranked price source never fed in; now the bid/ask mid, as in the Node original; (2) logout 422'd because the dashboard sends no body, so server sessions were never revoked; (3) login errors went out as `{detail}` while the UI reads `{error}`, so the "email delivery failed" hint could never show; (4) `/api/outcomes` saved the outcome and only then validated `pnlPct`, so a rejected request still wrote and a retry duplicated; (5) `NaN`/`inf` passed the `<= 0` balance guard into sizing, and a `NaN` body crashed FastAPI's own 422 response into a 500. EA rows that cannot be read are skipped and counted (`rejected`, `ignored`, `untrackedSymbols`) instead of failing the batch |
 | (this) | CI workflow written (`docs/ci.yml.example`, needs activation) | There was none |
+| (this) | `DrawdownGuard` weekly window: `weekly_pnl` resets on the ISO-week boundary; the day bucket is now (year, day-of-year); state saved before weekly windows existed (no `week` marker) has its legacy `weeklyPnl` discarded on load | `weekly_pnl` was only ever added to, so it was a lifetime total: once net results since the first trade reached -7% the breaker stayed OPEN forever, and the lock was persisted across restarts. The day key also matched the same day-of-year a year later |
+| (this) | `PositionSizer` rounds units DOWN to the lot step and refuses (with a reason) when the budget is below one lot; the 0.25% risk floor can no longer exceed the configured `RISK_PCT_PER_TRADE` | Nearest-lot rounding could fill up to 50% over the risk budget (a $1 budget became $1.50 of risk on BTC) and could return `approved: True` with `positionSize: 0`; a configured 0.1% risk was silently lifted to 0.25% |
+| (this) | Candle-store integrity: `CandleStore._valid` requires every field finite and volume (when present) non-negative; `seed` keeps one bar per open time (later row wins, as `append` does); `on_price` rejects `inf` and non-finite bid/ask/change; `_build_snapshot` no longer swallows bad rows | `NaN`/`inf` passed the store's comparisons: an `inf` price became the live quote and opened candles at infinity in every timeframe, and the Monte Carlo / statistical validators read raw store rows, bypassing `Candle`. Overlapping backfill pages left duplicate timestamps that made `Series` raise, killing analysis of that symbol/timeframe each cycle until the duplicate aged out (about 2 years on D1) |
 
 ## Auth policy (what is open vs. gated)
 
@@ -57,15 +61,12 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    means no login).
 2. **`VITE_APP_TOKEN` is baked into the browser bundle if set at build time.**
    `render.yaml` does not set it — keep it that way; rely on sessions.
-3. **Untyped request bodies.** Most POST routes take `body: dict[str, Any]`.
-   Replace with pydantic models (blueprint §10) so `/openapi.json` is a real
-   contract; generate frontend types from it (§28).
-4. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
+3. **Monoliths.** `webapp-react/src/App.jsx` ≈ 4,000 lines (it has its own
    `omniFetch`; `lib/api.js` is an unused client) and `api/server.py` ≈ 750
    lines. Split incrementally behind tests; do not rewrite.
-5. **No frontend tests** (Vitest / Playwright), no load or failure-injection
+4. **No frontend tests** (Vitest / Playwright), no load or failure-injection
    tests (feed stops, Mongo down mid-request, malformed AI output).
-6. **Async Mongo.** Calls are now off-loop via threads, which is correct but
+5. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
 
@@ -134,3 +135,15 @@ Not guaranteed (be upfront with a buyer):
   Check `/api/health` -> `feeds` after deploy; this was not observed live.
 * Finnhub has no no-tick watchdog on purpose: equities legitimately go silent
   outside US hours and silence there is not evidence of a dead socket.
+
+## EA bridge -- what to know
+* `/api/ea/prices` price = bid/ask mid (bid alone if no ask; crossed quotes refused). The EA's
+  `timestamp` is the *send* time, not the tick's market time, so it is ignored: it is not evidence of
+  freshness and a skewed terminal clock must not be able to reject the top-ranked source.
+* Consequence: on a closed market the EA keeps sending the broker's last bid stamped "now", which
+  looks fresh. `/api/v1` `marketOpen` reflects the calendar, but the price is not suppressed. The EA
+  could send `SymbolInfoInteger(SYMBOL_TIME)` to fix this properly (not done: needs an EA rebuild).
+* Symbols not in `SYMBOLS` are refused and listed in `untrackedSymbols`. A `SYMBOLS` typo on Render
+  therefore shows up here as well as in the feed health.
+* After deploy, POST one real tick batch and confirm `accepted` > 0, then `/api/market` shows
+  `source: mt5_ea`. Not observed against a live terminal from the build environment.

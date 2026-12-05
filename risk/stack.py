@@ -7,11 +7,18 @@ them.
 
 from __future__ import annotations
 
+import logging
+import math
 import time
 from collections import deque
+from datetime import date
 from typing import Any, ClassVar
 
 import numpy as np
+
+log = logging.getLogger(__name__)
+
+MIN_RISK_PCT = 0.25  # per-trade risk floor (percent of balance)
 
 KNOWN_CORRELATIONS = {
     ("EURUSD", "GBPUSD"): 0.85, ("EURUSD", "USDCHF"): -0.90, ("BTCUSDT", "ETHUSDT"): 0.90,
@@ -138,7 +145,7 @@ class DrawdownGuard:
         self.peak_balance = 0.0
         self.balance = 0.0
         self.state = "CLOSED"
-        self._day = time.gmtime().tm_yday
+        self._year, self._day, self._week = self._clock()
 
     def set_balance(self, balance: float) -> None:
         self.balance = balance
@@ -161,7 +168,7 @@ class DrawdownGuard:
         return {"dailyPnl": self.daily_pnl, "weeklyPnl": self.weekly_pnl,
                 "tradesToday": self.trades_today, "consecLoss": self.consec_loss,
                 "peakBalance": self.peak_balance, "balance": self.balance,
-                "day": self._day}
+                "day": self._day, "year": self._year, "week": list(self._week)}
 
     def load_dict(self, d: dict[str, Any]) -> None:
         """Restore state saved by `to_dict` (survives service restarts)."""
@@ -172,13 +179,36 @@ class DrawdownGuard:
         self.peak_balance = float(d.get("peakBalance", 0.0))
         self.balance = float(d.get("balance", 0.0))
         self._day = int(d.get("day", self._day))
+        self._year = int(d.get("year", self._year))
+        saved_week = d.get("week")
+        if saved_week is None:
+            # State written before weekly windows existed: its weeklyPnl was a
+            # running total since the first trade, not a week's figure. Using it
+            # would trip the weekly limit on old results, so drop it.
+            if self.weekly_pnl:
+                log.warning("risk state has no week marker; discarding legacy weeklyPnl=%.3f",
+                            self.weekly_pnl)
+            self.weekly_pnl = 0.0
+        else:
+            self._week = (int(saved_week[0]), int(saved_week[1]))
         self._roll_day()
         self._update_state()
 
+    @staticmethod
+    def _clock() -> tuple[int, int, tuple[int, int]]:
+        """(UTC year, day-of-year, ISO (year, week)) -- the day and week buckets."""
+        now = time.gmtime()
+        iso = date(now.tm_year, now.tm_mon, now.tm_mday).isocalendar()
+        return now.tm_year, now.tm_yday, (iso.year, iso.week)
+
     def _roll_day(self) -> None:
-        today = time.gmtime().tm_yday
-        if today != self._day:
-            self._day = today
+        """Open a new daily / weekly window when the UTC date or ISO week changes."""
+        year, day, week = self._clock()
+        if week != self._week:
+            self._week = week
+            self.weekly_pnl = 0.0
+        if (year, day) != (self._year, self._day):
+            self._year, self._day = year, day
             self.daily_pnl = 0.0
             self.trades_today = 0
             self.consec_loss = 0
@@ -310,7 +340,9 @@ class PositionSizer:
             elif atr_pct < 0.003:
                 risk_pct *= 1.5
         risk_pct = min(risk_pct * session_mult, self.max_risk_pct)
-        risk_pct = max(risk_pct, 0.25)
+        # Floor against micro-sizing in thin sessions, but never above the risk
+        # the operator configured: a 0.1% setting must not be lifted to 0.25%.
+        risk_pct = max(risk_pct, min(MIN_RISK_PCT, self.risk_pct))
         dd_eval = self.drawdown.evaluate() if self.drawdown else {"allowed": True, "sizingFactor": 1.0}
         if not dd_eval.get("allowed"):
             return {"approved": False, "reason": dd_eval.get("reason"), "positionSize": 0,
@@ -318,9 +350,14 @@ class PositionSizer:
         risk_pct *= dd_eval.get("sizingFactor", 1.0)
         risk_amount = self.balance * risk_pct / 100
         sl_distance = abs(entry - stop_loss)
-        units = risk_amount / sl_distance
         step = self.LOT_STEP.get(symbol.upper(), 0.01)
-        units = max(round(units / step) * step, 0.0)
+        # Round DOWN to the lot step so the filled risk can never exceed the
+        # budget; the epsilon absorbs float error (0.3 / 0.1 == 2.9999999999999996).
+        units = round(math.floor(risk_amount / sl_distance / step + 1e-9) * step, 8)
+        if units <= 0:
+            return {"approved": False, "positionSize": 0,
+                    "reason": f"risk budget {risk_amount:.2f} is below the minimum lot ({step}) "
+                              f"at a stop distance of {sl_distance:.6g}"}
         position_value = units * entry
         margin = position_value / self.leverage
         if margin > 0.9 * self.balance:
