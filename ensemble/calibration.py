@@ -22,7 +22,31 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-__all__ = ["CalibrationReport", "Calibrator"]
+__all__ = ["CalibrationReport", "Calibrator", "training_pairs"]
+
+
+def training_pairs(outcomes: list[dict]) -> tuple[list[float], list[int]]:
+    """``(scores, wins)`` for ``Calibrator.fit`` from stored closed outcomes.
+
+    The score is the signal's *directional strength*, ``abs(rawScore)``: the
+    consensus score is signed (negative = short), and a strong short is as
+    strong as a strong long, so a monotonic score -> win-rate curve is only
+    meaningful on the magnitude. Break-even trades and outcomes that carry no
+    usable score (older rows, signals that had expired) are left out rather than
+    guessed.
+    """
+    scores: list[float] = []
+    wins: list[int] = []
+    for row in outcomes:
+        result = row.get("outcome")
+        raw = row.get("rawScore")
+        if result not in ("WIN", "LOSS") or isinstance(raw, bool) or not isinstance(raw, int | float):
+            continue
+        if not np.isfinite(raw):
+            continue
+        scores.append(abs(float(raw)))
+        wins.append(1 if result == "WIN" else 0)
+    return scores, wins
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +68,7 @@ class CalibrationReport:
 
 
 class Calibrator:
-    """Maps raw ensemble scores to calibrated win probabilities."""
+    """Maps directional signal strength, ``abs(raw_score)``, to a win probability."""
 
     def __init__(self, min_samples: int = 80) -> None:
         self.min_samples = min_samples

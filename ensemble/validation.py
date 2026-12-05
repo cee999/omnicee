@@ -298,6 +298,10 @@ def statistical_validate(candles: dict[str, Any], direction: str, score: float, 
 # ---------------------------------------------------------------------------
 # Walk-forward optimizer
 
+def _finite_number(v: Any) -> bool:
+    return isinstance(v, int | float) and not isinstance(v, bool) and bool(np.isfinite(v))
+
+
 def walk_forward(history: list[dict[str, Any]], *, min_samples: int = 20,
                  min_wfe: float = 0.35) -> dict[str, Any]:
     """In-sample/out-of-sample Sharpe split on closed outcomes (pnlR).
@@ -307,7 +311,10 @@ def walk_forward(history: list[dict[str, Any]], *, min_samples: int = 20,
     an unsorted split would make the "in-sample" window the most recent trades
     and the "recent win rate" the oldest ones.
     """
-    history = sorted(history, key=lambda o: o.get("closedAt") or 0)
+    # Only outcomes with a real pnlR: reading a missing result as 0R would feed
+    # fabricated flat trades into the Sharpe and win-rate maths.
+    history = sorted((x for x in history if _finite_number(x.get("pnlR"))),
+                     key=lambda o: o.get("closedAt") or 0)
     if len(history) < min_samples:
         return {"sufficient": False, "wfe": None, "robust": False, "needsRecalibration": False,
                 "penalty": 0, "note": f"{len(history)}/{min_samples} outcomes", "adjustments": {}}
@@ -318,14 +325,14 @@ def walk_forward(history: list[dict[str, Any]], *, min_samples: int = 20,
                 "penalty": 0, "note": "out-of-sample too small", "adjustments": {}}
 
     def sharpe(rows: list[dict[str, Any]]) -> float:
-        r = np.array([float(x.get("pnlR") or 0) for x in rows])
+        r = np.array([float(x["pnlR"]) for x in rows])
         return float(r.mean() / r.std(ddof=1)) if r.std(ddof=1) > 0 else 0.0
 
     is_sharpe, oos_sharpe = sharpe(ins), sharpe(oos)
     wfe = oos_sharpe / is_sharpe if is_sharpe > 0 else 0.0
     robust = wfe >= min_wfe
-    recent_wr = float(np.mean([1 if float(x.get("pnlR") or 0) > 0 else 0 for x in history[-10:]]))
-    prior_wr = float(np.mean([1 if float(x.get("pnlR") or 0) > 0 else 0 for x in history[-30:-10]]))
+    recent_wr = float(np.mean([1 if float(x["pnlR"]) > 0 else 0 for x in history[-10:]]))
+    prior_wr = float(np.mean([1 if float(x["pnlR"]) > 0 else 0 for x in history[-30:-10]]))
     degrading = prior_wr - recent_wr > 0.15
     needs_recal = wfe < 0.25 or degrading
     penalty = 10 if needs_recal else (5 if not robust else 0)

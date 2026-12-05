@@ -79,6 +79,7 @@ class OutcomeRequest(_Req):
     signalId: str = Field(min_length=1, max_length=128)
     outcome: Literal["WIN", "LOSS", "BE"]
     pnlPct: Finite | None = None
+    pnlR: Finite | None = None  # result in R multiples; feeds walk-forward when supplied
 
     @model_validator(mode="before")
     @classmethod

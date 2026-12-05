@@ -18,6 +18,7 @@ import logging
 import time
 import uuid
 from collections import deque
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import numpy as np
@@ -37,7 +38,7 @@ from engines.pipeline import (
     select_strategy,
     should_dampen_breakout,
 )
-from ensemble.calibration import Calibrator
+from ensemble.calibration import Calibrator, training_pairs
 from ensemble.validation import (
     bayesian_posterior,
     ensemble_gate,
@@ -56,6 +57,44 @@ from services.db import Database
 from .audit import AuditTrail
 
 log = logging.getLogger(__name__)
+
+def consecutive_losses(outcomes: list[dict[str, Any]], symbol: str) -> int:
+    """Current loss streak on ``symbol``; ``outcomes`` is newest first.
+
+    A win ends the streak. Break-even neither extends nor ends it, the same rule
+    ``DrawdownGuard.record`` applies. Outcomes recorded without a symbol (older
+    rows, or signals that had expired) cannot be attributed and are skipped.
+    """
+    streak = 0
+    for row in outcomes:
+        if row.get("symbol") != symbol:
+            continue
+        if row.get("outcome") == "LOSS":
+            streak += 1
+        elif row.get("outcome") == "WIN":
+            break
+    return streak
+
+
+def trades_closed_last_hour(outcomes: list[dict[str, Any]], now: datetime | None = None) -> int:
+    """Closed trades reported in the last hour, all symbols.
+
+    Same meaning as ``trades_today`` (a trade counts when its outcome is
+    recorded), so the gold desk's hourly overtrading limit and its daily cap
+    measure the same thing. Emitted signals are deliberately not counted: the
+    engine re-analyses every cycle, and a standing setup is not a new trade.
+    """
+    cutoff = (now or datetime.now(UTC)) - timedelta(hours=1)
+    count = 0
+    for row in outcomes:
+        closed = row.get("closedAt")
+        if not isinstance(closed, datetime):
+            continue
+        if closed.tzinfo is None:  # Mongo returns naive UTC
+            closed = closed.replace(tzinfo=UTC)
+        if closed >= cutoff:
+            count += 1
+    return count
 
 
 def targets_from_levels(levels: Levels) -> list[dict[str, Any]]:
@@ -121,14 +160,16 @@ class Orchestrator:
         self.alerts = AlertDispatcher(settings, db)
         self.dxy_prices: deque[float] = deque(maxlen=30)
         self.equity_prices: deque[float] = deque(maxlen=30)
-        self.symbol_loss_streak: dict[str, int] = {}
+        # Closed outcomes, newest first, refreshed once per cycle. Both the
+        # calibrator and the per-symbol gates read this one snapshot.
+        self._outcomes: list[dict[str, Any]] = []
+        self._calibration_key: tuple[int, Any] | None = None
         # Latest MT5 EA account sync (balance/equity) — makes gates and sizing
         # run on the real account. None until the EA pushes /api/ea/balance.
         self.account_state: dict[str, Any] | None = None
         self._running = False
         self._last_cycle_stats: dict[str, Any] = {}
         self._boot_ms = time.time() * 1000
-        self.trades_last_hour = 0
 
     # -------------------------------------------------- risk state (live)
     @property
@@ -138,6 +179,10 @@ class Orchestrator:
     @property
     def trades_today(self) -> int:
         return self.drawdown.trades_today
+
+    @property
+    def trades_last_hour(self) -> int:
+        return trades_closed_last_hour(self._outcomes)
 
     def sync_balance(self, balance: float) -> None:
         """Real account balance from the EA: feeds sizing and drawdown."""
@@ -179,9 +224,36 @@ class Orchestrator:
     def stop(self) -> None:
         self._running = False
 
+    # -------------------------------------------------------------- learning
+    async def _refresh_learning(self) -> None:
+        """Reload closed outcomes and refit the calibrator when they changed.
+
+        ``confidence`` stays ``null`` until the calibrator has enough real
+        outcomes; this is the only place that gives it any. An empty result never
+        replaces a non-empty snapshot: ``get_outcomes`` returns ``[]`` both when
+        there are none and when the store failed (it logs that), and a transient
+        outage must not discard a fitted calibration.
+        """
+        if not self.db:
+            return
+        outcomes = await asyncio.to_thread(self.db.get_outcomes, 1000)
+        if not outcomes and self._outcomes:
+            return
+        self._outcomes = outcomes
+        key = (len(outcomes), outcomes[0].get("closedAt") if outcomes else None)
+        if key == self._calibration_key:
+            return
+        scores, wins = training_pairs(outcomes)
+        self.calibrator.fit(scores, wins)
+        self._calibration_key = key
+
     # ----------------------------------------------------------------- cycle
     async def cycle(self) -> None:
         t0 = time.time()
+        try:
+            await self._refresh_learning()
+        except Exception:
+            log.exception("learning refresh failed; keeping the previous outcomes and calibration")
         outcomes = {"analyzed": 0, "signaled": 0, "waited": 0, "errors": 0}
         rows = self.fm.resolved_market_rows()
         if not rows:
@@ -392,8 +464,8 @@ class Orchestrator:
         stat = statistical_validate(candles_dict, dir_str, score,
                                     min_tests=self.cfg.STAT_MIN_TESTS,
                                     significance=self.cfg.STAT_SIGNIFICANCE)
-        outcomes_db = self.db.get_outcomes(200) if self.db else []
-        wf = walk_forward([o for o in outcomes_db if o.get("symbol") == symbol] or outcomes_db,
+        history = self._outcomes[:200]  # walk_forward orders them chronologically itself
+        wf = walk_forward([o for o in history if o.get("symbol") == symbol] or history,
                           min_samples=self.cfg.WF_MIN_SAMPLES, min_wfe=self.cfg.WF_MIN_WFE)
         ensemble = ensemble_gate({
             "monteCarlo": {"approved": mc["approved"], "score": (mc.get("winProbability") or 0) * 100,
@@ -420,7 +492,7 @@ class Orchestrator:
                     "tradeability": regime_legacy["tradeability"]},
             risk_approved=risk_approved, effective_risk=effective_risk,
             consensus=consensus.agreement, ensemble=ensemble,
-            learning_action=None, symbol_loss_streak=self.symbol_loss_streak.get(symbol, 0),
+            learning_action=None, symbol_loss_streak=consecutive_losses(self._outcomes, symbol),
             core_directions=core_directions, signal_direction=dir_str)
         gold = evaluate_gold_desk(symbol, dir_str, score, consec_loss=self.consec_loss,
                                   trades_today=self.trades_today, trades_last_hour=self.trades_last_hour,
@@ -473,7 +545,7 @@ class Orchestrator:
         if final_action in ("LONG", "SHORT", "BUY", "SELL"):
             await self.bus.emit("signal", sig_doc)
             if self.db:
-                self.db.save_signal(sig_doc)
+                await asyncio.to_thread(self.db.save_signal, sig_doc)  # blocking Mongo write
             try:
                 await self.alerts.dispatch_signal(sig_doc)
             except Exception:

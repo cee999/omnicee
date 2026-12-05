@@ -552,18 +552,41 @@ async def outcomes(request: Request, limit: int = 200) -> dict[str, Any]:
 
 @router.post("/outcomes")
 async def record_outcome(request: Request, body: OutcomeRequest) -> dict[str, Any]:
-    # Everything is validated by the model before anything is written, so a
-    # rejected request can never leave a half-recorded outcome behind.
+    """Record a closed trade exactly once.
+
+    The first report for a ``signalId`` wins. A repeat of the same outcome is
+    acknowledged (``duplicate: true``) without touching the circuit breaker, so a
+    client retry cannot double-count a loss. A *different* outcome for an already
+    recorded signal is a 409: recorded results are never rewritten, because the
+    breaker and the calibrator have already used them.
+    """
     db = _db(request)
     if db is None:
         raise HTTPException(503, "persistence disabled")
-    doc = await asyncio.to_thread(
-        db.save_outcome, {"signalId": body.signalId, "outcome": body.outcome})
+    record: dict[str, Any] = {"signalId": body.signalId, "outcome": body.outcome}
+    # Optional figures are stored only when the caller supplied them.
+    for key in ("pnlPct", "pnlR"):
+        if getattr(body, key) is not None:
+            record[key] = getattr(body, key)
+    # Copy what the learners need from the signal itself; an unknown or expired
+    # signal is still recorded, it just cannot be used for calibration.
+    signal = await asyncio.to_thread(db.get_signal, body.signalId)
+    if signal is not None:
+        record["symbol"] = signal.get("symbol")
+        record["rawScore"] = (signal.get("consensus") or {}).get("rawScore")
+    doc, created = await asyncio.to_thread(db.save_outcome, record)
+    if doc is None:
+        return {"ok": False, "outcome": None}
+    if not created:
+        if doc.get("outcome") != body.outcome:
+            raise HTTPException(
+                409, f"outcome for {body.signalId} is already recorded as {doc.get('outcome')}")
+        return {"ok": True, "outcome": doc, "duplicate": True}
     engine = _engine(request)
-    if doc is not None and engine is not None:
+    if engine is not None:
         # pnlPct is optional; when absent only the streak/trade count move.
         await asyncio.to_thread(engine.record_outcome, body.outcome, body.pnlPct or 0.0)
-    return {"ok": doc is not None, "outcome": doc}
+    return {"ok": True, "outcome": doc}
 
 
 # -------------------------------------------------------- MT5 EA bridge

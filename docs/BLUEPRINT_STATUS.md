@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 607 tests at last update
+ruff check . && python -m pytest -q            # 639 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -45,6 +45,12 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Gate verdicts explain themselves: `wait_reasons` (orchestrator) adds the gold desk's `blockReasons` to `blockedReasons`; `institutional_gates` rejects a directional signal with no usable R:R and tolerates `rr=None`; gold-desk soft blocks for consecutive losses now carry a reason. 39 table-driven tests for `institutional_gates`, `select_strategy`, `evaluate_gold_desk`, `intermarket_check` | The gold desk could block a signal every other gate approved and the WAIT went out with an empty `blockedReasons` (breaks rule 4). The R:R check was skipped when R:R was 0/None. The four decision functions had no tests at all |
 | (this) | `monte_carlo_validate` rewritten: outcomes in R, vectorised, correct return models; thresholds `MC_MIN_WIN_PROB` / `MC_MIN_EXPECTED_R` now actually passed; a skipped simulation carries no ensemble weight | `expectedR` was a fractional price return (a 2R winner = +0.004) compared with +0.3R, so Monte Carlo could never approve: a trade winning 100% of paths was rejected, and MC is a hard veto in the ensemble (weight 20). Also: block bootstrap averaged 5 returns into one step (volatility / sqrt 5, risk understated); GBM subtracted sigma^2/2 from a log-drift; ~1.3s per 1000 sims in a Python loop (now <0.05s) |
 | (this) | `walk_forward` sorts outcomes chronologically itself | `db.get_outcomes` is newest-first; the split and the "recent win rate" were reading it as oldest-first, so degradation was detected backwards |
+| (this) | **Outcomes are recorded once.** `Database.save_outcome` upserts with `$setOnInsert` on the unique `signalId` and returns `(doc, created)`; `POST /api/outcomes` only touches the circuit breaker when `created`, answers a repeat with `duplicate: true`, and answers a *different* outcome for a recorded signal with 409 | A retry or double-submit overwrote the stored outcome (a recorded WIN could become a LOSS) and ran `engine.record_outcome` again, double-counting losses and able to trip the breaker spuriously |
+| (this) | Outcomes now carry what the learners read: `symbol` and `rawScore` copied from the stored signal, `pnlPct` / new optional `pnlR` when the caller sends them. Unknown or expired signals are still recorded, without invented fields | Nothing wrote `symbol`, a score or `pnlR`, so walk-forward's per-symbol filter, the loss-streak gate and the calibrator had no data |
+| (this) | **Calibration is wired.** The engine reloads outcomes once per cycle and refits `Calibrator` when they change (`training_pairs`: WIN/LOSS only, scored only); a failed or empty read never discards a fitted calibration. The calibrator is trained and queried on `abs(raw_score)` (directional strength) | `Calibrator.fit` was never called, so `confidence` could not leave `null`. The consensus score is signed (negative = short) but the curve is increasing, so a strong short would have been scored as a weak trade |
+| (this) | Gate inputs that were read but never written now come from the outcome snapshot: `symbol_loss_streak` (`consecutive_losses`: win ends it, break-even neither extends nor ends it) and `trades_last_hour` (closed trades in the last hour, same meaning as `trades_today`) | Both gates were permanently inert (always 0) |
+| (this) | `walk_forward` ignores outcomes without a finite `pnlR` | Missing `pnlR` was read as 0R, feeding fabricated flat trades into the Sharpe and win-rate maths |
+| (this) | Engine DB calls off the event loop: one `get_outcomes` per cycle (was one per symbol per cycle, on the loop) and `save_signal` via `asyncio.to_thread` | Blocking Mongo calls on the loop shared with the feeds and sockets (up to the 8 s server-selection timeout per call when Mongo is down) |
 | (this) | Variance-ratio and Ljung-Box p-values corrected (`_variance_ratio`, `_ljung_box`, closed-form `_chi2_sf_5`) | On pure noise the variance-ratio "5%" test fired 26% of the time (now 4.9%); Ljung-Box used the wrong distribution (1.8%, now 5.0%) |
 | (this) | `bayesian_posterior` reads `LR_FACTORS` instead of retyping its numbers | Two sources of truth for the model. Output identical on all 270 feature combinations (pinned by hash) |
 
@@ -89,6 +95,24 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    only pass or stay neutral, never fail; Monte Carlo counts a trade that times out in profit
    as a win; the bootstrap-CI and CUSUM thresholds are unexplained constants. Each changes
    approval rates, so each needs data, not a guess.
+
+8. **Signals are re-emitted every cycle (no dedupe or cooldown).** Found by reading `_analyze_symbol`:
+   it runs every `ANALYSIS_INTERVAL_MS` (45 s) and, while a setup keeps passing every gate, emits a
+   new signal (new id, saved, pushed) each time. Not reproduced end to end (see 6), so treat it as
+   a code-reading finding. It needs a policy decision before it is changed: suppress a repeat for
+   the same symbol and direction until the entry/stop change materially, or for a cooldown. It is
+   also why `trades_last_hour` counts closed trades and not emitted signals.
+9. **`CorrelationFilter` is never used.** It is built in the engine but `check`, `open_position`,
+   `close_position` and `update_candles` have no callers, so correlation, max-open-positions and
+   per-asset-class exposure limits are not enforced. OMNICEE does not track open positions (it
+   emits signals; execution is elsewhere), so wiring it first needs a definition of "open": for
+   example, an emitted signal with no recorded outcome inside a time window.
+10. **Nothing in the product records outcomes.** The dashboard has no outcome UI, and
+    `socket.recordOutcome` (`webapp-react/src/lib/api.js`) emits `record_outcome`, which has no
+    server handler. Outcomes arrive only through `POST /api/outcomes`, so calibration, walk-forward
+    and the loss-streak gate stay empty until a client (or the EA) reports closed trades.
+11. **A loss reported without `pnlPct` counts as 0.0%** toward the daily/weekly loss limits (only
+    the streak and trade count move). Send `pnlPct` with every outcome for the breaker to be exact.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
