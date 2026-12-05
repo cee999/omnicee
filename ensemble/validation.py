@@ -127,6 +127,7 @@ def monte_carlo_validate(candles: dict[str, Any], direction: str, entry: float,
 # ---------------------------------------------------------------------------
 # Bayesian engine (likelihood-ratio evidence + Beta-Binomial posteriors)
 
+# name -> (P(evidence | trade wins), P(evidence | trade loses)); the likelihood ratio is their quotient.
 LR_FACTORS = {
     "agentAgreement>=0.8": (0.75, 0.35), "agentAgreement>=0.6": (0.60, 0.45), "agentAgreement<0.6": (0.35, 0.65),
     "score>=85": (0.80, 0.25), "score>=75": (0.60, 0.40), "score<75": (0.35, 0.60),
@@ -142,45 +143,27 @@ def bayesian_posterior(features: dict[str, Any], prior: float = 0.50,
     odds = prior / (1 - prior)
     factors: list[dict[str, Any]] = []
 
-    def add(name: str, lr: float) -> None:
-        lr = float(np.clip(lr, 0.1, 10.0))
+    def add(name: str) -> None:
+        nonlocal odds
+        p_win, p_lose = LR_FACTORS[name]
+        lr = float(np.clip(p_win / p_lose, 0.1, 10.0))
         factors.append({"name": name, "lr": round(lr, 3),
                         "direction": "SUPPORTS" if lr > 1 else "OPPOSES"})
-        nonlocal odds
         odds *= lr
 
     agreement = float(features.get("agentAgreement", 0.5))
-    if agreement >= 0.8:
-        add("agentAgreement>=0.8", 0.75 / 0.35)
-    elif agreement >= 0.6:
-        add("agentAgreement>=0.6", 0.60 / 0.45)
-    else:
-        add("agentAgreement<0.6", 0.35 / 0.65)
+    add("agentAgreement>=0.8" if agreement >= 0.8 else "agentAgreement>=0.6" if agreement >= 0.6
+        else "agentAgreement<0.6")
     score = float(features.get("score", 0))
-    if score >= 85:
-        add("score>=85", 0.80 / 0.25)
-    elif score >= 75:
-        add("score>=75", 0.60 / 0.40)
-    else:
-        add("score<75", 0.35 / 0.60)
+    add("score>=85" if score >= 85 else "score>=75" if score >= 75 else "score<75")
     tradeability = float(features.get("tradeability", 50))
-    if tradeability >= 75:
-        add("tradeability>=75", 0.72 / 0.38)
-    elif tradeability >= 55:
-        add("tradeability>=55", 0.55 / 0.48)
-    else:
-        add("tradeability<55", 0.30 / 0.65)
+    add("tradeability>=75" if tradeability >= 75 else "tradeability>=55" if tradeability >= 55
+        else "tradeability<55")
     rr = float(features.get("rr", 0))
-    if rr >= 3:
-        add("rr>=3", 0.72 / 0.30)
-    elif rr >= 2:
-        add("rr>=2", 0.62 / 0.40)
-    elif rr >= 1.5:
-        add("rr>=1.5", 0.52 / 0.48)
-    elif rr > 0:
-        add("rr>0", 0.30 / 0.65)
+    if rr > 0:  # no R:R is no evidence either way
+        add("rr>=3" if rr >= 3 else "rr>=2" if rr >= 2 else "rr>=1.5" if rr >= 1.5 else "rr>0")
     if features.get("riskRejected"):
-        add("riskRejected", 0.15 / 0.80)
+        add("riskRejected")
     posterior = float(np.clip(odds / (1 + odds), 0.01, 0.99))
     approved = posterior >= min_posterior
     penalty = min(15, round((min_posterior - posterior) * 60)) if not approved else 0
