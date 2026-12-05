@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 500 tests at last update
+ruff check . && python -m pytest -q            # 516 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -39,6 +39,9 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `DrawdownGuard` weekly window: `weekly_pnl` resets on the ISO-week boundary; the day bucket is now (year, day-of-year); state saved before weekly windows existed (no `week` marker) has its legacy `weeklyPnl` discarded on load | `weekly_pnl` was only ever added to, so it was a lifetime total: once net results since the first trade reached -7% the breaker stayed OPEN forever, and the lock was persisted across restarts. The day key also matched the same day-of-year a year later |
 | (this) | `PositionSizer` rounds units DOWN to the lot step and refuses (with a reason) when the budget is below one lot; the 0.25% risk floor can no longer exceed the configured `RISK_PCT_PER_TRADE` | Nearest-lot rounding could fill up to 50% over the risk budget (a $1 budget became $1.50 of risk on BTC) and could return `approved: True` with `positionSize: 0`; a configured 0.1% risk was silently lifted to 0.25% |
 | (this) | Candle-store integrity: `CandleStore._valid` requires every field finite and volume (when present) non-negative; `seed` keeps one bar per open time (later row wins, as `append` does); `on_price` rejects `inf` and non-finite bid/ask/change; `_build_snapshot` no longer swallows bad rows | `NaN`/`inf` passed the store's comparisons: an `inf` price became the live quote and opened candles at infinity in every timeframe, and the Monte Carlo / statistical validators read raw store rows, bypassing `Candle`. Overlapping backfill pages left duplicate timestamps that made `Series` raise, killing analysis of that symbol/timeframe each cycle until the duplicate aged out (about 2 years on D1) |
+| (this) | `PatternAgent._harmonics` rewritten: alternating zigzag swings, D measured from A in units of XA, direction taken from D (low = buy, high = sell), D must be <= 20 bars old and price still at D | The old code measured `|D-X|/|XA|` (wrong for all four patterns) and set `bullish = A < X` (the sell side). Textbook Gartleys were never detected; the shapes it did accept scored long on a swing HIGH. Tests: 4 patterns x 2 directions, the old inverted geometry, stale / ran-away / broken-through / thin data; mutation-checked |
+| (this) | `orchestrator.engine.targets_from_levels`: signals built from pipeline levels now report the pipeline's own take-profit (one target, `closePct` 100, `rr` = its real R:R) | They were replaced with invented 1.5R / 2R / 3R targets closing 130% of the position. The dashboard's TP and `/api/v1` `targets[0].rr` therefore contradicted the signal's own `rr`, and Monte Carlo validated a trade the pipeline never proposed |
+| (this) | Removed `time_cycles`, `relative_strength` (no callers anywhere), the dead `warmup` argument of `indicators._nan_head` | Dead code a buyer would have to read past. `time_cycles` is in git history if a time-of-day feature is ever wired in |
 
 ## Auth policy (what is open vs. gated)
 
@@ -69,6 +72,13 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 5. **Async Mongo.** Calls are now off-loop via threads, which is correct but
    uses the default thread pool; revisit (`motor`/`pymongo` async) only if
    profiling shows pool pressure.
+
+6. **`engines/pipeline.py` decision gates have no tests.** `institutional_gates`,
+   `select_strategy`, `evaluate_gold_desk` and `intermarket_check` decide whether a
+   signal fires and are exercised only indirectly. `institutional_gates` also skips its
+   R:R check when `rr` is 0/None (`if rr and rr < min_rr`); today a missing plan is still
+   rejected through `risk_approved`, but the gate itself should not depend on that. Write
+   table-driven tests first, then tighten.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
