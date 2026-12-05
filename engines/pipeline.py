@@ -1,5 +1,5 @@
-"""Signal-pipeline engines: trade plans, trap/compression detection, session
-cycles, strategy selection, opportunity ranking, institutional gates, and the
+"""Signal-pipeline engines: trade plans, trap/compression detection,
+strategy selection, opportunity ranking, institutional gates, and the
 gold desk profile. Ports of the Node `signal-pipeline/` modules of the same
 names — constants preserved verbatim.
 """
@@ -182,44 +182,6 @@ def detect_compression(candles: dict[str, Any]) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# Time-cycle engine (hour-of-day / weekday seasonality)
-
-def time_cycles(candles: list[dict[str, Any]], forward_bars: int = 4) -> dict[str, Any]:
-    if len(candles) < 40:
-        return {"forwardBars": forward_bars, "hourOfDay": [], "dayOfWeek": [],
-                "currentBucket": None, "reason": "insufficient candles"}
-    by_hour: dict[int, list[float]] = {}
-    by_dow: dict[int, list[float]] = {}
-    for i in range(len(candles) - forward_bars):
-        c0, cf = candles[i], candles[i + forward_bars]
-        try:
-            ts = int(c0["time"]) // 1000
-            ret = (float(cf["close"]) - float(c0["close"])) / float(c0["close"]) * 100
-        except (KeyError, TypeError, ValueError, ZeroDivisionError):
-            continue
-        if ret != ret:
-            continue
-        hour = time.gmtime(ts).tm_hour
-        dow = time.gmtime(ts).tm_wday
-        by_hour.setdefault(hour, []).append(ret)
-        by_dow.setdefault(dow, []).append(ret)
-    def rows(by: dict[int, list[float]], label: str) -> list[dict[str, Any]]:
-        out = []
-        for bucket in sorted(by):
-            arr = by[bucket]
-            out.append({"bucket": bucket, "label": label, "sampleSize": len(arr),
-                        "avgForwardReturnPct": round(float(np.mean(arr)), 4),
-                        "winRate": round(float(np.mean([1 if r > 0 else 0 for r in arr])), 3),
-                        "significant": len(arr) >= 20})
-        return out
-    last = candles[-1]
-    last_hour = time.gmtime(int(last["time"]) // 1000).tm_hour
-    last_dow = time.gmtime(int(last["time"]) // 1000).tm_wday
-    return {"forwardBars": forward_bars, "hourOfDay": rows(by_hour, "hour"),
-            "dayOfWeek": rows(by_dow, "day"), "currentBucket": {"hour": last_hour, "dayOfWeek": last_dow}}
-
-
-# ---------------------------------------------------------------------------
 # Strategy selector
 
 def select_strategy(regime: dict[str, Any], signal_action: str) -> dict[str, Any]:
@@ -381,33 +343,7 @@ def evaluate_gold_desk(symbol: str, action: str, score: float, *, consec_loss: i
 
 
 # ---------------------------------------------------------------------------
-# Relative strength + intermarket (small risk helpers kept with engines)
-
-def relative_strength(candle_stores: dict[str, dict[str, list[dict[str, Any]]]],
-                      timeframe: str, lookback: int = 20) -> list[dict[str, Any]]:
-    rows = []
-    for sym, tfs in candle_stores.items():
-        arr = tfs.get(timeframe) or []
-        if len(arr) < lookback + 1:
-            continue
-        start = float(arr[-(lookback + 1)]["close"])
-        end = float(arr[-1]["close"])
-        if start <= 0:
-            continue
-        change_pct = (end - start) / start * 100
-        trs = []
-        for i in range(len(arr) - lookback, len(arr)):
-            tr = (float(arr[i]["high"]) - float(arr[i]["low"])) / float(arr[i]["close"])
-            trs.append(tr)
-        atr_pct = float(np.mean(trs)) * 100 if trs else 0.0
-        vol_adj = change_pct / atr_pct if atr_pct > 0.01 else change_pct
-        rows.append({"symbol": sym, "changePct": round(change_pct, 3),
-                     "atrPct": round(atr_pct, 3), "volAdjScore": round(vol_adj, 3)})
-    rows.sort(key=lambda r: -r["volAdjScore"])
-    for i, r in enumerate(rows, 1):
-        r["rank"] = i
-    return rows
-
+# Intermarket check (DXY / equities confirmation)
 
 def intermarket_check(symbol: str, direction: str, dxy_prices: deque[float],
                       equity_prices: deque[float], flat_threshold: float = 0.05) -> dict[str, Any]:
