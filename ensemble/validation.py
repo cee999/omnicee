@@ -296,7 +296,14 @@ def statistical_validate(candles: dict[str, Any], direction: str, score: float, 
 
 def walk_forward(history: list[dict[str, Any]], *, min_samples: int = 20,
                  min_wfe: float = 0.35) -> dict[str, Any]:
-    """In-sample/out-of-sample Sharpe split on closed outcomes (pnlR)."""
+    """In-sample/out-of-sample Sharpe split on closed outcomes (pnlR).
+
+    Outcomes are put in chronological order here (`closedAt`, stable, so rows
+    without it keep their given order). The database returns newest-first, and
+    an unsorted split would make the "in-sample" window the most recent trades
+    and the "recent win rate" the oldest ones.
+    """
+    history = sorted(history, key=lambda o: o.get("closedAt") or 0)
     if len(history) < min_samples:
         return {"sufficient": False, "wfe": None, "robust": False, "needsRecalibration": False,
                 "penalty": 0, "note": f"{len(history)}/{min_samples} outcomes", "adjustments": {}}
