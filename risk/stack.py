@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from collections import deque
+from collections.abc import Iterable
 from datetime import date
 from typing import Any, ClassVar
 
@@ -37,7 +37,7 @@ MAX_CLASS_EXPOSURE_PCT = {"FOREX_MAJOR": 6, "FOREX_CROSS": 4, "METALS": 4,
 
 def asset_class(symbol: str) -> str:
     s = symbol.upper()
-    if s in ("BTCUSDT", "ETHUSDT") or "USDT" in s or "USDC" in s:
+    if s.endswith(("USDT", "USDC")):  # a crypto quote currency, not a substring: USDCHF / USDTRY are forex
         return "CRYPTO"
     if s.startswith(("XAU", "XAG")):
         return "METALS"
@@ -51,80 +51,62 @@ def asset_class(symbol: str) -> str:
 
 
 class CorrelationFilter:
-    def __init__(self, max_open: int = 5, max_correlated: int = 2,
-                 threshold: float = 0.70, window: int = 50) -> None:
+    """Is there room for another signal alongside the ones already out there?
+
+    Stateless: the caller passes the open signals, so there is a single source of
+    truth for what is open (the signal lifecycle) and nothing here can drift from
+    it. Correlation is the fixed table below (``KNOWN_CORRELATIONS``, then
+    ``CORRELATION_GROUPS``): deterministic and auditable. A rolling correlation
+    from price bars would need bars aligned by timestamp across markets with
+    different hours; matching them by count instead would invent conflicts.
+    """
+
+    def __init__(self, max_open: int = 5, max_correlated: int = 2, threshold: float = 0.70) -> None:
         self.max_open = max_open
         self.max_correlated = max_correlated
         self.threshold = threshold
-        self.window = window
-        self.positions: dict[str, dict[str, Any]] = {}
-        self.returns: dict[str, deque[float]] = {}
-
-    def update_candles(self, symbol: str, closes: list[float]) -> None:
-        arr = self.returns.setdefault(symbol.upper(), deque(maxlen=self.window))
-        arr.clear()
-        for a, b in zip(closes[-(self.window + 1):], closes[-self.window:], strict=False):
-            if a > 0:
-                arr.append((b - a) / a)
 
     @staticmethod
-    def _pearson(a: list[float], b: list[float]) -> float:
-        n = min(len(a), len(b))
-        if n < 2:
-            return 0.0
-        x, y = np.array(list(a)[-n:]), np.array(list(b)[-n:])
-        sx, sy = x.std(), y.std()
-        if sx == 0 or sy == 0:
-            return 0.0
-        return float(np.clip(((x - x.mean()) * (y - y.mean())).mean() / (sx * sy), -1, 1))
-
-    def correlation(self, a: str, b: str) -> float:
-        ra, rb = self.returns.get(a), self.returns.get(b)
-        if ra and rb and len(ra) >= 5 and len(rb) >= 5:
-            return self._pearson(list(ra), list(rb))
+    def correlation(a: str, b: str) -> float:
+        a, b = a.upper(), b.upper()
         for pair, value in KNOWN_CORRELATIONS.items():
-            if set(pair) == {a.upper(), b.upper()}:
+            if set(pair) == {a, b}:
                 return value
         for group in CORRELATION_GROUPS:
             names = next(iter(group.values()))
-            if a.upper() in names and b.upper() in names:
+            if a in names and b in names:
                 return 0.75
         return 0.0
 
-    def check(self, symbol: str, direction: str, risk_pct: float) -> dict[str, Any]:
+    def check(self, symbol: str, direction: str, risk_pct: float,
+              open_positions: Iterable[tuple[str, str, float]]) -> dict[str, Any]:
+        """``open_positions`` are ``(symbol, direction, risk_pct)`` for signals on
+        *other* symbols; the same symbol's own signal is the lifecycle's concern."""
         sym = symbol.upper()
-        if len(self.positions) >= self.max_open:
-            return {"allowed": False, "reason": f"max open positions ({self.max_open})"}
-        if sym in self.positions:
-            return {"allowed": False, "reason": "already open on this symbol"}
+        positions = [(s.upper(), d, r) for s, d, r in open_positions]
+        if len(positions) >= self.max_open:
+            return {"allowed": False, "reason": f"max open signals ({self.max_open})", "conflicts": []}
         compounding = 0
-        conflicts = []
-        for other, pos in self.positions.items():
+        conflicts: list[dict[str, Any]] = []
+        for other, other_direction, _risk in positions:
             corr = self.correlation(sym, other)
             if abs(corr) >= self.threshold:
-                same_dir = (pos["direction"] == direction) if corr > 0 else (pos["direction"] != direction)
-                if same_dir:
+                # Positive correlation compounds when both point the same way,
+                # negative when they point opposite ways.
+                same_exposure = (other_direction == direction) if corr > 0 else (other_direction != direction)
+                if same_exposure:
                     compounding += 1
                     conflicts.append({"symbol": other, "corr": round(corr, 3), "type": "COMPOUNDING"})
         if compounding >= self.max_correlated:
-            return {"allowed": False, "reason": f"{compounding} compounding correlated positions",
+            return {"allowed": False, "reason": f"{compounding} compounding correlated signals",
                     "conflicts": conflicts}
         new_class = asset_class(sym)
-        class_risk = sum(float(p.get("riskPct", 0)) for p in self.positions.values()
-                         if asset_class(p["symbol"]) == new_class)
-        cap = MAX_CLASS_EXPOSURE_PCT.get(new_class, 6)
+        class_risk = sum(r for s, _d, r in positions if asset_class(s) == new_class)
+        cap = MAX_CLASS_EXPOSURE_PCT[new_class]
         if class_risk + risk_pct > cap:
             return {"allowed": False, "reason": f"{new_class} exposure {class_risk + risk_pct:.1f}% > {cap}%",
                     "conflicts": conflicts}
-        return {"allowed": True, "reason": None, "conflicts": conflicts,
-                "newExposureWarnings": []}
-
-    def open_position(self, signal_id: str, symbol: str, direction: str, risk_pct: float) -> None:
-        self.positions[signal_id] = {"symbol": symbol.upper(), "direction": direction, "riskPct": risk_pct,
-                                     "openedAt": time.time() * 1000}
-
-    def close_position(self, signal_id: str) -> None:
-        self.positions.pop(signal_id, None)
+        return {"allowed": True, "reason": None, "conflicts": conflicts}
 
 
 class DrawdownGuard:

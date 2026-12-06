@@ -33,6 +33,7 @@ class ActiveSignal:
     stop: float
     target: float | None
     emitted_ms: int
+    risk_pct: float | None = None  # % of balance the signal risked; None if unknown (older signals)
 
 
 def _number(value: Any) -> float | None:
@@ -57,7 +58,9 @@ def active_from_doc(doc: dict[str, Any]) -> ActiveSignal | None:
         return None
     targets = doc.get("targets") or []
     target = _number(targets[0].get("price")) if targets and isinstance(targets[0], dict) else None
-    return ActiveSignal(signal_id, symbol, direction, stop, target, int(emitted))
+    risk = _number(doc.get("riskPct"))
+    return ActiveSignal(signal_id, symbol, direction, stop, target, int(emitted),
+                        risk if risk is not None and risk > 0 else None)
 
 
 class SignalLifecycle:
@@ -88,22 +91,32 @@ class SignalLifecycle:
             if current is None or sig.emitted_ms > current.emitted_ms:
                 self._active[sig.symbol] = sig
 
-    def repeat_of(self, symbol: str, direction: str, *, now_ms: int, price: float,
-                  bars: Iterable[tuple[int, float, float]],
-                  recorded_ids: set[str]) -> ActiveSignal | None:
-        """The live signal this one would repeat, or ``None`` if it is new.
+    def live_signal(self, symbol: str, *, now_ms: int, price: float,
+                    bars: Iterable[tuple[int, float, float]],
+                    recorded_ids: set[str]) -> ActiveSignal | None:
+        """The symbol's live signal after dropping it if it has ended.
 
         ``bars`` are ``(open_time_ms, high, low)``; only bars opened after the
         signal was emitted count, because earlier extremes happened before it
         existed. ``price`` is the latest price (covers the bar of emission).
         """
         live = self._active.get(symbol)
-        if live is None:
-            return None
-        if self._ended(live, now_ms, price, bars, recorded_ids):
+        if live is not None and self._ended(live, now_ms, price, bars, recorded_ids):
             del self._active[symbol]
             return None
-        return live if live.direction == _DIRECTION.get(direction.upper()) else None
+        return live
+
+    def repeat_of(self, symbol: str, direction: str, *, now_ms: int, price: float,
+                  bars: Iterable[tuple[int, float, float]],
+                  recorded_ids: set[str]) -> ActiveSignal | None:
+        """The live signal a new ``direction`` signal would repeat, or ``None`` if it is new."""
+        live = self.live_signal(symbol, now_ms=now_ms, price=price, bars=bars,
+                                recorded_ids=recorded_ids)
+        return live if live is not None and live.direction == _DIRECTION.get(direction.upper()) else None
+
+    def open_signals(self, *, excluding: str) -> list[ActiveSignal]:
+        """Live signals on every symbol except ``excluding``: the exposure already out there."""
+        return [s for sym, s in self._active.items() if sym != excluding]
 
     def _ended(self, sig: ActiveSignal, now_ms: int, price: float,
                bars: Iterable[tuple[int, float, float]], recorded_ids: set[str]) -> bool:

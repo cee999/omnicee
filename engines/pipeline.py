@@ -251,6 +251,7 @@ def institutional_gates(*, score: float, rr: float | None, regime: dict[str, Any
                         consensus: float, ensemble: dict[str, Any] | None,
                         learning_action: str | None, symbol_loss_streak: int,
                         core_directions: dict[str, str], signal_direction: str,
+                        risk_failure: str | None = None,
                         min_score: float = 75, min_rr: float = 1.5,
                         min_tradeability: float = 50) -> dict[str, Any]:
     rr = rr or 0.0  # no plan -> no R:R; never let None reach the arithmetic below
@@ -267,7 +268,7 @@ def institutional_gates(*, score: float, rr: float | None, regime: dict[str, Any
     if str(regime.get("structure", "")).upper() == "CHOP":
         failures.append("market structure is CHOP")
     if not risk_approved:
-        failures.append("risk evaluation rejected")
+        failures.append(risk_failure or "risk evaluation rejected")
     if effective_risk > 2.0:
         failures.append(f"effective risk {effective_risk:.2f}% > 2%")
     for name, direction in core_directions.items():
