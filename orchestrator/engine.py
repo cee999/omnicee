@@ -55,6 +55,7 @@ from services.bus import EventBus
 from services.db import Database
 
 from .audit import AuditTrail
+from .lifecycle import ActiveSignal, SignalLifecycle, active_from_doc
 
 log = logging.getLogger(__name__)
 
@@ -164,6 +165,9 @@ class Orchestrator:
         # calibrator and the per-symbol gates read this one snapshot.
         self._outcomes: list[dict[str, Any]] = []
         self._calibration_key: tuple[int, Any] | None = None
+        # Live signals, so a setup that keeps passing every gate is announced once.
+        self.lifecycle = SignalLifecycle(int(settings.SIGNAL_MAX_ACTIVE_HOURS * 3_600_000))
+        self._lifecycle_seeded = False
         # Latest MT5 EA account sync (balance/equity) — makes gates and sizing
         # run on the real account. None until the EA pushes /api/ea/balance.
         self.account_state: dict[str, Any] | None = None
@@ -247,14 +251,30 @@ class Orchestrator:
         self.calibrator.fit(scores, wins)
         self._calibration_key = key
 
+    async def _seed_lifecycle(self) -> None:
+        """After a restart, restore the signals that are still live from storage so a
+        redeploy does not re-announce them. Retried each cycle until the store answers."""
+        if self._lifecycle_seeded or not self.db:
+            return
+        since_ms = int(time.time() * 1000) - self.lifecycle.max_age_ms
+        reachable, rows = await asyncio.to_thread(self.db.get_signals_checked, None, 200, since_ms)
+        if not reachable:
+            return
+        self.lifecycle.seed(s for s in map(active_from_doc, rows) if s is not None)
+        self._lifecycle_seeded = True
+
     # ----------------------------------------------------------------- cycle
     async def cycle(self) -> None:
         t0 = time.time()
         try:
+            await self._seed_lifecycle()
+        except Exception:
+            log.exception("signal lifecycle restore failed; will retry next cycle")
+        try:
             await self._refresh_learning()
         except Exception:
             log.exception("learning refresh failed; keeping the previous outcomes and calibration")
-        outcomes = {"analyzed": 0, "signaled": 0, "waited": 0, "errors": 0}
+        outcomes = {"analyzed": 0, "signaled": 0, "repeated": 0, "waited": 0, "errors": 0}
         rows = self.fm.resolved_market_rows()
         if not rows:
             await self.bus.emit("engine_telemetry", {"kind": "no_prices", "at": int(time.time() * 1000)})
@@ -273,7 +293,9 @@ class Orchestrator:
                     self.equity_prices.append(float(row["price"]))
                 result = await self._analyze_symbol(sym, news_articles)
                 outcomes["analyzed"] += 1
-                if result.get("action") in ("LONG", "SHORT", "BUY", "SELL"):
+                if result.get("duplicateOf"):
+                    outcomes["repeated"] += 1
+                elif result.get("action") in ("LONG", "SHORT", "BUY", "SELL"):
                     outcomes["signaled"] += 1
                 else:
                     outcomes["waited"] += 1
@@ -543,6 +565,14 @@ class Orchestrator:
         # Only actionable signals go out on the `signal` channel — WAIT docs
         # are visible in the audit trail and engine telemetry, not as signals.
         if final_action in ("LONG", "SHORT", "BUY", "SELL"):
+            repeat = self._live_signal_for(symbol, final_action, snapshot)
+            if repeat is not None:
+                # The same setup is still live: not a new signal, so nothing is sent,
+                # saved or pushed -- but it is on the audit trail and in the cycle stats.
+                sig_doc["duplicateOf"] = repeat.signal_id
+                self.audit.record({"kind": "signal_repeat", "symbol": symbol, "action": final_action,
+                                   "activeSignalId": repeat.signal_id, "score": round(score, 1)})
+                return sig_doc
             await self.bus.emit("signal", sig_doc)
             if self.db:
                 await asyncio.to_thread(self.db.save_signal, sig_doc)  # blocking Mongo write
@@ -550,6 +580,10 @@ class Orchestrator:
                 await self.alerts.dispatch_signal(sig_doc)
             except Exception:
                 log.exception("alert dispatch failed")
+            if stop is not None:  # the levels are what end the signal; without a stop it cannot be tracked
+                self.lifecycle.register(ActiveSignal(
+                    sig_doc["id"], symbol, final_action, float(stop),
+                    float(targets[0]["price"]) if targets else None, sig_doc["timestamp"]))
             self.audit.record({"kind": "signal", "symbol": symbol, "action": final_action,
                                "score": round(score, 1), "gates": gates["status"]})
         else:
@@ -557,6 +591,14 @@ class Orchestrator:
                                "gates": gates["status"],
                                "failures": (gates.get("failures") or [])[:3]})
         return sig_doc
+
+    def _live_signal_for(self, symbol: str, action: str, snapshot: MarketSnapshot) -> ActiveSignal | None:
+        """The live signal a new ``action`` on ``symbol`` would repeat, if any."""
+        candles = snapshot.primary().candles
+        return self.lifecycle.repeat_of(
+            symbol, action, now_ms=int(time.time() * 1000), price=candles[-1].close,
+            bars=((c.time, c.high, c.low) for c in candles),
+            recorded_ids={o["signalId"] for o in self._outcomes if o.get("signalId")})
 
     # ----------------------------------------------------------------- status
     def status(self) -> dict[str, Any]:

@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     MIN_SIGNAL_SCORE: float = Field(default=75.0, ge=0.0, le=100.0)
     GOLD_MIN_SCORE: float = Field(default=52.0, ge=0.0, le=100.0)
     ANALYSIS_INTERVAL_MS: int = Field(default=45_000, ge=1_000)
+    # Backstop for the signal lifecycle: a signal normally ends when price reaches its
+    # stop or target; if neither happens this long after emission it stops suppressing
+    # repeats of the same setup.
+    SIGNAL_MAX_ACTIVE_HOURS: float = Field(default=24.0, gt=0.0, le=168.0)
     ADAPTIVE_THROTTLE: bool = True
     SIGNAL_SOFT_GATES: bool = True
     REQUIRE_KILLZONE: bool = False

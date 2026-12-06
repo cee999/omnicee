@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 639 tests at last update
+ruff check . && python -m pytest -q            # 716 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -51,6 +51,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Gate inputs that were read but never written now come from the outcome snapshot: `symbol_loss_streak` (`consecutive_losses`: win ends it, break-even neither extends nor ends it) and `trades_last_hour` (closed trades in the last hour, same meaning as `trades_today`) | Both gates were permanently inert (always 0) |
 | (this) | `walk_forward` ignores outcomes without a finite `pnlR` | Missing `pnlR` was read as 0R, feeding fabricated flat trades into the Sharpe and win-rate maths |
 | (this) | Engine DB calls off the event loop: one `get_outcomes` per cycle (was one per symbol per cycle, on the loop) and `save_signal` via `asyncio.to_thread` | Blocking Mongo calls on the loop shared with the feeds and sockets (up to the 8 s server-selection timeout per call when Mongo is down) |
+| (this) | **A setup is announced once** (`orchestrator/lifecycle.py`). A signal stays live until price reaches its own stop or target (checked on candle extremes after emission plus the live price), an outcome is recorded for it, an opposite signal supersedes it, or `SIGNAL_MAX_ACTIVE_HOURS` (default 24) passes. While live, a same-direction repeat is not emitted, saved or pushed; it returns `duplicateOf`, is audited as `signal_repeat` and counted as `repeated` in the cycle stats. Live signals are restored from storage after a restart (retried until the store answers) | The engine re-analyses every 45 s with no memory of what it sent, so a standing setup was emitted, saved and pushed again every cycle |
 | (this) | Variance-ratio and Ljung-Box p-values corrected (`_variance_ratio`, `_ljung_box`, closed-form `_chi2_sf_5`) | On pure noise the variance-ratio "5%" test fired 26% of the time (now 4.9%); Ljung-Box used the wrong distribution (1.8%, now 5.0%) |
 | (this) | `bayesian_posterior` reads `LR_FACTORS` instead of retyping its numbers | Two sources of truth for the model. Output identical on all 270 feature combinations (pinned by hash) |
 
@@ -96,22 +97,16 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    as a win; the bootstrap-CI and CUSUM thresholds are unexplained constants. Each changes
    approval rates, so each needs data, not a guess.
 
-8. **Signals are re-emitted every cycle (no dedupe or cooldown).** Found by reading `_analyze_symbol`:
-   it runs every `ANALYSIS_INTERVAL_MS` (45 s) and, while a setup keeps passing every gate, emits a
-   new signal (new id, saved, pushed) each time. Not reproduced end to end (see 6), so treat it as
-   a code-reading finding. It needs a policy decision before it is changed: suppress a repeat for
-   the same symbol and direction until the entry/stop change materially, or for a cooldown. It is
-   also why `trades_last_hour` counts closed trades and not emitted signals.
-9. **`CorrelationFilter` is never used.** It is built in the engine but `check`, `open_position`,
+8. **`CorrelationFilter` is never used.** It is built in the engine but `check`, `open_position`,
    `close_position` and `update_candles` have no callers, so correlation, max-open-positions and
    per-asset-class exposure limits are not enforced. OMNICEE does not track open positions (it
    emits signals; execution is elsewhere), so wiring it first needs a definition of "open": for
    example, an emitted signal with no recorded outcome inside a time window.
-10. **Nothing in the product records outcomes.** The dashboard has no outcome UI, and
+9. **Nothing in the product records outcomes.** The dashboard has no outcome UI, and
     `socket.recordOutcome` (`webapp-react/src/lib/api.js`) emits `record_outcome`, which has no
     server handler. Outcomes arrive only through `POST /api/outcomes`, so calibration, walk-forward
     and the loss-streak gate stay empty until a client (or the EA) reports closed trades.
-11. **A loss reported without `pnlPct` counts as 0.0%** toward the daily/weekly loss limits (only
+10. **A loss reported without `pnlPct` counts as 0.0%** toward the daily/weekly loss limits (only
     the streak and trade count move). Send `pnlPct` with every outcome for the breaker to be exact.
 
 ## Rules learned the hard way (in addition to AGENTS.md)

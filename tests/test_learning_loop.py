@@ -16,11 +16,9 @@ import asyncio
 import threading
 from datetime import UTC, datetime, timedelta
 
-import mongomock
 import numpy as np
 import pytest
 
-import services.db as dbmod
 from config import Settings
 from ensemble.calibration import Calibrator, training_pairs
 from ensemble.validation import walk_forward
@@ -28,12 +26,6 @@ from orchestrator.engine import Orchestrator, consecutive_losses, trades_closed_
 from pipeline import PipelineDeps, analyse
 from risk.gates import AccountState
 from services.bus import EventBus
-
-
-@pytest.fixture
-def db(monkeypatch):
-    monkeypatch.setattr(dbmod, "MongoClient", mongomock.MongoClient)
-    return dbmod.Database("mongodb://test", "omnicee_test")
 
 
 def outcome(result, raw=None, symbol="EURUSD", **extra):

@@ -56,3 +56,13 @@ def snapshot():
             source="test",
         )
     return _make
+
+
+@pytest.fixture
+def db(monkeypatch):
+    """The real ``services.db.Database`` over an in-memory MongoDB (mongomock)."""
+    import mongomock
+
+    import services.db as dbmod
+    monkeypatch.setattr(dbmod, "MongoClient", mongomock.MongoClient)
+    return dbmod.Database("mongodb://test", "omnicee_test")
