@@ -129,6 +129,8 @@ Flow: user enters email → 6-digit code (10 min TTL) → session token (~30 day
 - `FINNHUB_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY` — news / calendar / macro
 - `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS` — alerts / Mini App
 - `MIN_SIGNAL_SCORE`, `RISK_PCT_PER_TRADE`, `MAX_DAILY_LOSS_PCT`, `MAX_DRAWDOWN_PCT` — risk / quality bar
+- `MAX_OPEN_SIGNALS` (default 5), `MAX_CORRELATED_SIGNALS` (default 2) — exposure limits across *live* signals (a live signal counts as an open position: it has not reached its stop/target and no outcome is recorded); per-asset-class risk caps are fixed in `risk/stack.py`
+- `SIGNAL_MAX_ACTIVE_HOURS` (default 24) — a signal stays live until price reaches its stop or target, an outcome is recorded, or an opposite signal replaces it; this is the backstop
 - `BROKER_PRICE_HOLD_MS` — how long MT5 ticks stay authoritative over weaker sources
 
 Full list: [`.env.example`](.env.example).
