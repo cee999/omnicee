@@ -140,7 +140,8 @@ class Orchestrator:
         self.audit = AuditTrail(maxlen=500)
         self.agents = build_agents()
         self.calibrator = Calibrator(min_samples=settings.CALIBRATION_MIN_SAMPLES)
-        self.correlation = CorrelationFilter()
+        self.correlation = CorrelationFilter(max_open=settings.MAX_OPEN_SIGNALS,
+                                             max_correlated=settings.MAX_CORRELATED_SIGNALS)
         self.drawdown = DrawdownGuard(
             max_daily_loss_pct=settings.MAX_DAILY_LOSS_PCT,
             max_drawdown_pct=settings.MAX_DRAWDOWN_PCT,
@@ -361,6 +362,9 @@ class Orchestrator:
         if snapshot is None:
             self.ranker.update(symbol, action="WAIT", reason="insufficient candles")
             return {"action": "WAIT", "reason": "insufficient candles"}
+        # Drop this symbol's live signal if price has ended it, so it stops counting
+        # towards exposure even when no new signal arrives for the symbol.
+        self.lifecycle.live_signal(symbol, **self._market_view(snapshot))
 
         # External context (feeds feed the sentiment agent through here)
         external: dict[str, Any] = {"articles": news_articles}
@@ -464,12 +468,22 @@ class Orchestrator:
 
         # ---- sizing (session-aware; the pipeline's sizing is informational here)
         risk_approved = direction is Direction.FLAT
+        risk_failure: str | None = None
         effective_risk = 0.0
         if entry and stop and direction is not Direction.FLAT:
             sizing = self.sizer.size(symbol, entry, stop,
                                      session_mult=float(session.get("multiplier", 1.0)))
             risk_approved = bool(sizing.get("approved"))
             effective_risk = float((sizing.get("sizing") or {}).get("effectiveRiskPct", 0))
+            if not risk_approved:
+                risk_failure = sizing.get("reason")
+            else:
+                # Room alongside the signals already live on other symbols?
+                room = self.correlation.check(symbol, dir_str, effective_risk,
+                                              self._open_exposure(symbol))
+                if not room["allowed"]:
+                    risk_approved = False
+                    risk_failure = f"exposure: {room['reason']}"
 
         # ---- validation layers
         mc = monte_carlo_validate(candles_dict, dir_str, entry or float(candles[-1]["close"]),
@@ -512,7 +526,7 @@ class Orchestrator:
             score=score, rr=rr or 0,
             regime={"structure": regime_legacy["structure"],
                     "tradeability": regime_legacy["tradeability"]},
-            risk_approved=risk_approved, effective_risk=effective_risk,
+            risk_approved=risk_approved, effective_risk=effective_risk, risk_failure=risk_failure,
             consensus=consensus.agreement, ensemble=ensemble,
             learning_action=None, symbol_loss_streak=consecutive_losses(self._outcomes, symbol),
             core_directions=core_directions, signal_direction=dir_str)
@@ -557,6 +571,7 @@ class Orchestrator:
             "blockedReasons": [] if approved else wait_reasons(
                 pipeline_reasons=result.blocked_reasons, gates=gates, gold=gold,
                 directional=direction is not Direction.FLAT),
+            "riskPct": round(effective_risk, 4) if effective_risk > 0 else None,
             "timestamp": int(time.time() * 1000),
         }
         self.ranker.update(symbol, action=final_action, score=round(score, 1),
@@ -583,7 +598,8 @@ class Orchestrator:
             if stop is not None:  # the levels are what end the signal; without a stop it cannot be tracked
                 self.lifecycle.register(ActiveSignal(
                     sig_doc["id"], symbol, final_action, float(stop),
-                    float(targets[0]["price"]) if targets else None, sig_doc["timestamp"]))
+                    float(targets[0]["price"]) if targets else None, sig_doc["timestamp"],
+                    sig_doc["riskPct"]))
             self.audit.record({"kind": "signal", "symbol": symbol, "action": final_action,
                                "score": round(score, 1), "gates": gates["status"]})
         else:
@@ -592,13 +608,22 @@ class Orchestrator:
                                "failures": (gates.get("failures") or [])[:3]})
         return sig_doc
 
+    def _market_view(self, snapshot: MarketSnapshot) -> dict[str, Any]:
+        """What the lifecycle needs to tell whether a live signal has ended."""
+        candles = snapshot.primary().candles
+        return {"now_ms": int(time.time() * 1000), "price": candles[-1].close,
+                "bars": [(c.time, c.high, c.low) for c in candles],
+                "recorded_ids": {o["signalId"] for o in self._outcomes if o.get("signalId")}}
+
     def _live_signal_for(self, symbol: str, action: str, snapshot: MarketSnapshot) -> ActiveSignal | None:
         """The live signal a new ``action`` on ``symbol`` would repeat, if any."""
-        candles = snapshot.primary().candles
-        return self.lifecycle.repeat_of(
-            symbol, action, now_ms=int(time.time() * 1000), price=candles[-1].close,
-            bars=((c.time, c.high, c.low) for c in candles),
-            recorded_ids={o["signalId"] for o in self._outcomes if o.get("signalId")})
+        return self.lifecycle.repeat_of(symbol, action, **self._market_view(snapshot))
+
+    def _open_exposure(self, symbol: str) -> list[tuple[str, str, float]]:
+        """``(symbol, direction, risk %)`` of the signals live on every other symbol."""
+        return [(s.symbol, s.direction,
+                 s.risk_pct if s.risk_pct is not None else self.cfg.RISK_PCT_PER_TRADE)
+                for s in self.lifecycle.open_signals(excluding=symbol)]
 
     # ----------------------------------------------------------------- status
     def status(self) -> dict[str, Any]:
