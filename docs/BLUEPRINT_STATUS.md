@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 816 tests at last update
+ruff check . && python -m pytest -q            # 855 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -59,6 +59,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | Variance-ratio and Ljung-Box p-values corrected (`_variance_ratio`, `_ljung_box`, closed-form `_chi2_sf_5`) | On pure noise the variance-ratio "5%" test fired 26% of the time (now 4.9%); Ljung-Box used the wrong distribution (1.8%, now 5.0%) |
 | (this) | `bayesian_posterior` reads `LR_FACTORS` instead of retyping its numbers | Two sources of truth for the model. Output identical on all 270 feature combinations (pinned by hash) |
 | (this) | **A symbol's loss streak is a cool-off, not a permanent block.** `consecutive_losses(..., since=)` counts only losses closed within `SYMBOL_LOSS_COOLDOWN_HOURS` (default 24); the engine passes it via `_symbol_loss_streak`. An outcome with no usable close time can never lock a symbol | The gate blocks a symbol at 3 losses, but a blocked symbol emits no signals and so can never record the win that ends the streak, and outcomes persist across restarts: the third loss locked the symbol out forever |
+| (this) | `FractalAgent` FRAMA read fixed: a tie (FRAMA == price, which is what alpha = 1 gives) is no read instead of bearish; fast mode votes, slow mode trims the edge x0.9 (Node parity). New `test_agent_symmetry.py`: every agent's votes on a market and its log-mirror must cancel | In every strong trend the agent added +8 to SHORT, uptrends included (6 SHORT votes in 40 uptrends vs 0 now). Fractal is weighted 3.0, the highest agent. Found by the mirror test: fractal -0.31, all others under 0.015 |
 
 ## Auth policy (what is open vs. gated)
 
@@ -116,6 +117,16 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
 11. **Calibration Brier score is in-sample.** `Calibrator.fit` scores the isotonic curve on the same
     data it was fitted to, which flatters it. Report a cross-validated figure before quoting it to a
     buyer.
+
+12. **Analysis includes the still-forming bar on every timeframe,** and `CandleStore.update_from_tick`
+    labels it `isClosed: True`. Structure, pivots and indicators therefore read a provisional last bar
+    (a daily trend read can include a half-finished day) and can repaint when the bar completes. Nothing
+    consumes the flag today. Whether to analyse closed bars only (and use the live tick just for entry)
+    changes signals materially: decide it with data, not a guess.
+13. **Fractal agent leftovers (Node parity, not bugs of direction):** the Lyapunov 'chaotic' flag fires on
+    essentially any noise (returns: 100% of random walks; the port feeds it prices, which fires on ranges
+    and not on trends), so its x0.85 is effectively a constant; the DFA branch has no fit-quality gate
+    (Node required confidence > 30). Neither leans long or short; both distort the confidence scale.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
