@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # stop or target; if neither happens this long after emission it stops suppressing
     # repeats of the same setup.
     SIGNAL_MAX_ACTIVE_HOURS: float = Field(default=24.0, gt=0.0, le=168.0)
+    # A symbol on a 3-loss streak is blocked only while those losses are this recent (hours);
+    # a blocked symbol records no new outcomes, so an unbounded streak would never end.
+    SYMBOL_LOSS_COOLDOWN_HOURS: float = Field(default=24.0, gt=0.0, le=168.0)
     # Exposure across live signals (a live signal is an open position as far as OMNICEE
     # knows: it has not reached its stop/target and no outcome has been recorded).
     MAX_OPEN_SIGNALS: int = Field(default=5, ge=1, le=50)
