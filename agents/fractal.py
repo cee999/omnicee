@@ -103,7 +103,13 @@ def _dfa_alpha(returns: np.ndarray) -> tuple[float, float]:
     return float(slope), r2
 
 
-def _frama(closes: np.ndarray, period: int = 16) -> float | None:
+def _frama(closes: np.ndarray, period: int = 16) -> tuple[float, float] | None:
+    """Fractal adaptive moving average and its smoothing factor, ``(frama, alpha)``.
+
+    ``alpha`` runs from 0.01 (slow: choppy market) to 1.0 (fast: the average
+    simply follows price). It is set once from the last ``period`` bars and
+    applied across the whole series, as in the Node original.
+    """
     if closes.size < 2 * period:
         return None
     half = period // 2
@@ -120,7 +126,7 @@ def _frama(closes: np.ndarray, period: int = 16) -> float | None:
     frama = float(closes[0])
     for c in closes[1:]:
         frama = alpha * float(c) + (1 - alpha) * frama
-    return frama
+    return frama, alpha
 
 
 def _lyapunov(values: np.ndarray, dim: int = 3, delay: int = 1) -> float:
@@ -178,19 +184,25 @@ class FractalAgent(Agent):
             mult *= 1.1
             reasons.append(f"long-range correlated (DFA a={alpha:.2f})")
 
-        frama = _frama(closes)
-        if frama is not None:
-            speed = "fast"
-            if closes[-1] > frama:
-                reasons.append("price above FRAMA")
-            else:
-                reasons.append("price below FRAMA")
-            # Speed affects how much we trust the FRAMA read.
-            if speed == "fast":
+        fr = _frama(closes)
+        if fr is not None:
+            frama, alpha = fr
+            if alpha > 0.5:
+                # Fast: the average hugs price, so which side price sits on reads the trend.
+                # At alpha = 1 the average IS the last close: nothing to read. That tie
+                # used to fall into the bearish branch and add +8 to SHORT in every
+                # strong trend, up or down.
                 if closes[-1] > frama:
                     long_s += 8
-                else:
+                    reasons.append("price above FRAMA")
+                elif closes[-1] < frama:
                     short_s += 8
+                    reasons.append("price below FRAMA")
+                else:
+                    reasons.append("FRAMA is tracking price: no lead or lag to read")
+            elif alpha <= 0.1:
+                mult *= 0.9
+                reasons.append("FRAMA slow: ranging market, reduced edge")
 
         lam = _lyapunov(closes)
         if lam > 0.1:
