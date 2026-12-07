@@ -9,7 +9,7 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 807 tests at last update
+ruff check . && python -m pytest -q            # 816 tests at last update
 npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
@@ -58,6 +58,7 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | The gate failure now carries the real reason: the sizer's (`account balance unknown`, `risk budget ... below the minimum lot`, circuit breaker) or `exposure: ...`, instead of a generic `risk evaluation rejected` | The cause of a risk rejection was not visible anywhere |
 | (this) | Variance-ratio and Ljung-Box p-values corrected (`_variance_ratio`, `_ljung_box`, closed-form `_chi2_sf_5`) | On pure noise the variance-ratio "5%" test fired 26% of the time (now 4.9%); Ljung-Box used the wrong distribution (1.8%, now 5.0%) |
 | (this) | `bayesian_posterior` reads `LR_FACTORS` instead of retyping its numbers | Two sources of truth for the model. Output identical on all 270 feature combinations (pinned by hash) |
+| (this) | **A symbol's loss streak is a cool-off, not a permanent block.** `consecutive_losses(..., since=)` counts only losses closed within `SYMBOL_LOSS_COOLDOWN_HOURS` (default 24); the engine passes it via `_symbol_loss_streak`. An outcome with no usable close time can never lock a symbol | The gate blocks a symbol at 3 losses, but a blocked symbol emits no signals and so can never record the win that ends the streak, and outcomes persist across restarts: the third loss locked the symbol out forever |
 
 ## Auth policy (what is open vs. gated)
 
@@ -107,6 +108,14 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
     and the loss-streak gate stay empty until a client (or the EA) reports closed trades.
 9. **A loss reported without `pnlPct` counts as 0.0%** toward the daily/weekly loss limits (only
     the streak and trade count move). Send `pnlPct` with every outcome for the breaker to be exact.
+
+10. **Drawdown breaker and cash flows.** `peak_balance` only rises and the balance comes from the EA,
+    so a withdrawal larger than `MAX_DRAWDOWN_PCT` of the account reads as drawdown and opens the
+    breaker, and there is no reset path. Needs an owner decision (explicit reset endpoint, or EA
+    cash-flow events) rather than a guess.
+11. **Calibration Brier score is in-sample.** `Calibrator.fit` scores the isotonic curve on the same
+    data it was fitted to, which flatters it. Report a cross-validated figure before quoting it to a
+    buyer.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
