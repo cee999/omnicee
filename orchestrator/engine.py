@@ -59,17 +59,35 @@ from .lifecycle import ActiveSignal, SignalLifecycle, active_from_doc
 
 log = logging.getLogger(__name__)
 
-def consecutive_losses(outcomes: list[dict[str, Any]], symbol: str) -> int:
+def _utc(moment: Any) -> datetime | None:
+    """A stored ``closedAt`` as an aware UTC datetime (Mongo returns naive UTC); None if unusable."""
+    if not isinstance(moment, datetime):
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
+
+
+def consecutive_losses(outcomes: list[dict[str, Any]], symbol: str, *,
+                       since: datetime | None = None) -> int:
     """Current loss streak on ``symbol``; ``outcomes`` is newest first.
 
     A win ends the streak. Break-even neither extends nor ends it, the same rule
     ``DrawdownGuard.record`` applies. Outcomes recorded without a symbol (older
     rows, or signals that had expired) cannot be attributed and are skipped.
+
+    With ``since`` the streak is a cool-off, not a verdict for life: only outcomes
+    closed at or after it count, and one whose close time is unknown cannot be
+    shown to be recent so it is left out. The gate blocks a symbol on a streak,
+    and a blocked symbol emits no signals and so records no win -- without a
+    bound, the third loss would lock the symbol out for good.
     """
     streak = 0
     for row in outcomes:
         if row.get("symbol") != symbol:
             continue
+        if since is not None:
+            closed = _utc(row.get("closedAt"))
+            if closed is None or closed < since:
+                continue
         if row.get("outcome") == "LOSS":
             streak += 1
         elif row.get("outcome") == "WIN":
@@ -86,16 +104,7 @@ def trades_closed_last_hour(outcomes: list[dict[str, Any]], now: datetime | None
     engine re-analyses every cycle, and a standing setup is not a new trade.
     """
     cutoff = (now or datetime.now(UTC)) - timedelta(hours=1)
-    count = 0
-    for row in outcomes:
-        closed = row.get("closedAt")
-        if not isinstance(closed, datetime):
-            continue
-        if closed.tzinfo is None:  # Mongo returns naive UTC
-            closed = closed.replace(tzinfo=UTC)
-        if closed >= cutoff:
-            count += 1
-    return count
+    return sum(1 for row in outcomes if (closed := _utc(row.get("closedAt"))) is not None and closed >= cutoff)
 
 
 def targets_from_levels(levels: Levels) -> list[dict[str, Any]]:
@@ -194,6 +203,10 @@ class Orchestrator:
         self.drawdown.set_balance(balance)
         self.sizer.balance = balance
         self._persist_risk_state()
+
+    def _symbol_loss_streak(self, symbol: str) -> int:
+        since = datetime.now(UTC) - timedelta(hours=self.cfg.SYMBOL_LOSS_COOLDOWN_HOURS)
+        return consecutive_losses(self._outcomes, symbol, since=since)
 
     def record_outcome(self, outcome: str, pnl_pct: float = 0.0) -> None:
         """A closed trade (WIN|LOSS|BE) updates the circuit breaker."""
@@ -528,7 +541,7 @@ class Orchestrator:
                     "tradeability": regime_legacy["tradeability"]},
             risk_approved=risk_approved, effective_risk=effective_risk, risk_failure=risk_failure,
             consensus=consensus.agreement, ensemble=ensemble,
-            learning_action=None, symbol_loss_streak=consecutive_losses(self._outcomes, symbol),
+            learning_action=None, symbol_loss_streak=self._symbol_loss_streak(symbol),
             core_directions=core_directions, signal_direction=dir_str)
         gold = evaluate_gold_desk(symbol, dir_str, score, consec_loss=self.consec_loss,
                                   trades_today=self.trades_today, trades_last_hour=self.trades_last_hour,
