@@ -61,7 +61,7 @@ agents/  feeds/  ...  The entire backend (Python, top-level modules)
   ├─ orchestrator/   Engine loop, audit, opportunity ranker
   ├─ services/       Mongo persistence, event bus, auth, alerts
   └─ api/            FastAPI + Socket.IO (single ASGI app)
-tests/               pytest suite (29 tests)
+tests/               pytest suite (816 tests)
 mt5/OmniceeEA.mq5    MetaTrader 5 bridge (prices + balance + approved trades)
 webapp-react/        Production frontend (Vite + React)
 render.yaml          Render Blueprint (single Python service)

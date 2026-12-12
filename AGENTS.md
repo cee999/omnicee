@@ -208,7 +208,7 @@ work in this repo.
 ```bash
 # from the repo root
 pip install -r requirements-dev.txt
-set NODE_ENV=test&& python -m pytest tests -q     # 29 tests, all must pass
+set NODE_ENV=test&& python -m pytest tests -q     # 816 tests, all must pass
 python -m ruff check .                # must be clean
 uvicorn api.app:asgi --port 8000          # http://localhost:8000/docs
 ```
