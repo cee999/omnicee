@@ -272,18 +272,23 @@ class Database:
             log.exception("upsert_email_user failed")
 
     # ----------------------------------------------------------------- otp
-    def save_otp(self, email: str, code_hash: str, ttl_minutes: int = 10) -> None:
+    def save_otp(self, email: str, code_hash: str, ttl_minutes: int = 10) -> bool:
+        """Store the code hash. Returns False when it was NOT persisted (no
+        database, or the write failed) so the caller never emails a code that
+        can never verify."""
         db = self._db()
         if db is None:
-            return
+            return False
         try:
             db.email_otps.update_one(
                 {"email": email},
                 {"$set": {"codeHash": code_hash, "attempts": 0, "expiresAt": _now() + timedelta(minutes=ttl_minutes), "createdAt": _now()}},
                 upsert=True,
             )
+            return True
         except Exception:
             log.exception("save_otp failed")
+            return False
 
     def get_otp(self, email: str) -> dict[str, Any] | None:
         db = self._db()

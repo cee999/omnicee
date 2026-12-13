@@ -17,12 +17,17 @@ class _StubDB:
         self.sessions: dict[str, dict] = {}
         self.email_users: list[str] = []
 
-    def save_otp(self, email: str, code_hash: str, ttl_minutes: int = 10) -> None:
+    save_ok = True  # flip to False to simulate Mongo being down
+
+    def save_otp(self, email: str, code_hash: str, ttl_minutes: int = 10) -> bool:
+        if not self.save_ok:
+            return False
         self.otps[email] = {
             "codeHash": code_hash,
             "attempts": 0,
             "expiresAt": datetime.now() + timedelta(minutes=ttl_minutes),
         }
+        return True
 
     def get_otp(self, email: str) -> dict | None:
         return self.otps.get(email)
@@ -122,3 +127,69 @@ def test_wrong_code_never_verifies(monkeypatch):
     assert service.request_otp("desk@example.com", "1.2.3.4")["ok"] is True
     out = service.verify_otp("desk@example.com", "000000")
     assert out == {"ok": False, "error": "wrong code", "status": 401}
+
+
+# ------------------------------------------------------- hardening additions
+def test_code_is_not_emailed_when_it_could_not_be_stored(monkeypatch):
+    """Mongo down: emailing a code that can never verify is a silent failure."""
+    service, calls = _service(monkeypatch, 201)
+    service.db.save_ok = False
+    out = service.request_otp("desk@example.com", "1.2.3.4")
+    assert out["ok"] is False and out["status"] == 503
+    assert calls == []                      # no email went out
+    service.db.save_ok = True               # outage over: user may retry at once
+    assert service.request_otp("desk@example.com", "1.2.3.4")["ok"] is True
+
+
+def test_email_carries_html_and_text_and_the_code(monkeypatch):
+    service, calls = _service(monkeypatch, 201)
+    out = service.request_otp("desk@example.com", "1.2.3.4")
+    assert out["ok"] is True
+    payload = calls[0][0]["json"]
+    code = payload["textContent"].split("code is ")[1][:6]
+    assert code.isdigit() and len(code) == 6
+    assert code in payload["htmlContent"] and code in payload["subject"]
+    assert payload["to"] == [{"email": "desk@example.com"}]
+    # the code that was mailed is the code that verifies
+    assert service.verify_otp("desk@example.com", code)["ok"] is True
+
+
+def test_otp_is_single_use_and_locks_after_five_wrong_guesses(monkeypatch):
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    code = calls[0][0]["json"]["textContent"].split("code is ")[1][:6]
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        assert service.verify_otp("desk@example.com", wrong)["error"] == "wrong code"
+    # locked: even the right code is refused now
+    assert service.verify_otp("desk@example.com", code)["error"] == "too many attempts"
+
+
+def test_used_code_cannot_be_replayed(monkeypatch):
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    code = calls[0][0]["json"]["textContent"].split("code is ")[1][:6]
+    assert service.verify_otp("desk@example.com", code)["ok"] is True
+    assert service.verify_otp("desk@example.com", code)["ok"] is False
+
+
+def test_expired_code_is_rejected(monkeypatch):
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    code = calls[0][0]["json"]["textContent"].split("code is ")[1][:6]
+    service.db.otps["desk@example.com"]["expiresAt"] = datetime.now() - timedelta(seconds=1)
+    assert service.verify_otp("desk@example.com", code)["error"] == "code expired"
+
+
+def test_rate_limit_memory_is_bounded(monkeypatch):
+    """Abuse with many distinct emails must not grow memory forever."""
+    import time as _t
+    service, _ = _service(monkeypatch, 201)
+    for i in range(50):
+        service.request_otp(f"u{i}@example.com", f"10.0.0.{i}")
+    assert len(service._last_otp_sent) == 50
+    later = _t.time() + 90000               # past every window
+    service._last_sweep = 0.0
+    service._sweep_rate_logs(later)
+    assert not service._last_otp_sent
+    assert not service._otp_email_log and not service._otp_ip_log
