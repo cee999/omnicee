@@ -128,3 +128,20 @@ worker on mount, matching what the old file did.
   `BTCUSDT`, `H1`/`H4`, 1.0% risk, $10,000 balance, 3%/10% daily-loss/
   drawdown caps) mirror this repo's actual `.env` defaults in `index.js`,
   not arbitrary placeholders.
+
+## Design system and tests
+
+The interface is built around one idea: show the engine's reasoning. Home is a ledger of markets;
+each row has a conviction bar from 0 to 100 with a brass line at the score that market needs to
+qualify, a verdict, and the reason in plain language (`src/lib/explain.js` translates the backend's
+terse audit strings; unknown reasons are shown as-is, never hidden).
+
+- **Tokens:** CSS variables in `ThemeStyle` (App.jsx). Dark "petrol ledger" and light "mist". Brass is
+  reserved for meaning (threshold line, focus, active nav). Green/coral mean up/down or ok/blocked only.
+- **Type:** Newsreader (verdicts, titles) and Instrument Sans (everything else), both self-hosted via
+  `@fontsource-variable/*`; no third-party font requests.
+- **Components:** `src/components/DecisionDesk.jsx` (+ `decision-desk.css`) and the sign-in screen
+  (`login.css`). Selectors are prefixed `dk-` / `lg-` and do not collide with the legacy `omni-` styles.
+- **Tests:** `npm test` runs the Node test runner over `src/lib/*.test.js` (no extra dependencies).
+
+Screenshots: `docs/screenshots/` (taken from the real app against the live backend with seeded candles).
