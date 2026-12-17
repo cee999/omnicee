@@ -586,7 +586,13 @@ async def record_outcome(request: Request, body: OutcomeRequest) -> dict[str, An
     if engine is not None:
         # pnlPct is optional; when absent only the streak/trade count move.
         await asyncio.to_thread(engine.record_outcome, body.outcome, body.pnlPct or 0.0)
-    return {"ok": True, "outcome": doc}
+    response: dict[str, Any] = {"ok": True, "outcome": doc}
+    if body.outcome != "BE" and body.pnlPct is None:
+        # Not an error (older clients send just the result) but it must not be silent:
+        # without pnlPct the trade moves the streak and trade count, not the loss limits.
+        log.warning("outcome %s recorded without pnlPct: daily/weekly loss limits not updated", body.signalId)
+        response["warning"] = "pnlPct not supplied: the daily and weekly loss limits were not updated"
+    return response
 
 
 # -------------------------------------------------------- MT5 EA bridge

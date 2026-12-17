@@ -9,8 +9,10 @@ Verify the baseline before changing anything:
 
 ```bash
 pip install -r requirements.txt -r requirements-dev.txt
-ruff check . && python -m pytest -q            # 825 tests at last update
-npm --prefix webapp-react ci --include=dev && npm --prefix webapp-react run build
+ruff check . && python -m pytest -q            # 841 tests at last update
+npm --prefix webapp-react ci --include=dev
+npm --prefix webapp-react test                 # 102 tests at last update
+npm --prefix webapp-react run build
 ```
 CI is ready but NOT active: the token used so far lacked the `workflow` scope, so it
 lives at `docs/ci.yml.example`. Activate with
@@ -53,6 +55,10 @@ lives at `docs/ci.yml.example`. Activate with
 | (this) | `walk_forward` ignores outcomes without a finite `pnlR` | Missing `pnlR` was read as 0R, feeding fabricated flat trades into the Sharpe and win-rate maths |
 | (this) | Engine DB calls off the event loop: one `get_outcomes` per cycle (was one per symbol per cycle, on the loop) and `save_signal` via `asyncio.to_thread` | Blocking Mongo calls on the loop shared with the feeds and sockets (up to the 8 s server-selection timeout per call when Mongo is down) |
 | (this) | **A setup is announced once** (`orchestrator/lifecycle.py`). A signal stays live until price reaches its own stop or target (checked on candle extremes after emission plus the live price), an outcome is recorded for it, an opposite signal supersedes it, or `SIGNAL_MAX_ACTIVE_HOURS` (default 24) passes. While live, a same-direction repeat is not emitted, saved or pushed; it returns `duplicateOf`, is audited as `signal_repeat` and counted as `repeated` in the cycle stats. Live signals are restored from storage after a restart (retried until the store answers) | The engine re-analyses every 45 s with no memory of what it sent, so a standing setup was emitted, saved and pushed again every cycle |
+| (this) | **Outcomes can be recorded in the product** (`OutcomesSection`, under *Signals*): fired signals with no result get WIN / LOSS / BE buttons, a required P&L % and an optional R; recorded results are listed with a win rate over decided trades. The form is stricter than the API: WIN must be above 0, LOSS below 0 (0 is break-even), \|P&L\| at most 100%. Failures keep the row and the typed values and say why; a timeout says a retry is safe (the API is idempotent); an `ok:false` reply is treated as a failure, not a success | Nothing recorded outcomes, so calibration, walk-forward and the loss-streak gate stayed empty |
+| (this) | `OutcomeRequest` refuses a result that contradicts its sign (LOSS with a positive `pnlPct`/`pnlR`, WIN with a negative one) with a 422, and a WIN/LOSS without `pnlPct` returns a `warning` | A mistyped LOSS with a positive P&L *raised* the running daily total and hid a real loss from the circuit breaker; a missing P&L was silent |
+| (this) | Frontend `omniFetch` errors keep `status` and the server `detail` (`lib/http.js`, 409/429 stay `soft`, message unchanged) | A 409 "already recorded as LOSS" reached the user as a bare status code |
+| (this) | Frontend test setup: vitest + jsdom + Testing Library, `npm test` (also in `docs/ci.yml.example`); suite runs in `Pacific/Auckland` on purpose so UTC-dependent time handling cannot pass by accident. The API returns `closedAt` without a zone suffix; the UI reads it as UTC | The frontend had no tests; a zone-less timestamp read as local time shows wrong close times outside UTC |
 | (this) | **Exposure limits are enforced across live signals.** Before a signal is approved, `CorrelationFilter.check` is given the signals live on *other* symbols (a live signal counts as an open position: it has not reached its stop/target and no outcome is recorded). It refuses on: `MAX_OPEN_SIGNALS` (5), `MAX_CORRELATED_SIGNALS` (2 same-way exposures to correlated symbols, `\|corr\| >= 0.70`), and per-asset-class risk caps (`MAX_CLASS_EXPOSURE_PCT`). A refusal is a risk rejection (`risk_approved = False`), so it reaches the gates and the Bayesian layer, and appears in `blockedReasons` as `exposure: ...` | `CorrelationFilter` was built but never called, so none of these limits existed |
 | (this) | `CorrelationFilter` rewritten stateless and table-driven. It had keyed positions by signal id but looked them up by symbol ("already open on this symbol" could never fire) and passed the id, not the symbol, to the correlation lookup, so every correlation was 0 and the compounding check was dead. Its never-fed rolling Pearson was removed: it matched return series by count, not timestamp, which invents conflicts across markets with different hours | Latent bugs that would have made the filter silently useless once wired |
 | (this) | `asset_class` classifies crypto by quote-currency suffix (`USDT`/`USDC`), not substring. A signal's `riskPct` is recorded on the signal and restored with it; a restored signal without one counts at `RISK_PCT_PER_TRADE` | `USDCHF` and `USDTRY` were classified CRYPTO, so a forex pair's risk was counted against the crypto cap and missed by the forex cap |
@@ -103,20 +109,25 @@ else is protected by default. Sessions are cached 60 s (logout evicts at once).
    as a win; the bootstrap-CI and CUSUM thresholds are unexplained constants. Each changes
    approval rates, so each needs data, not a guess.
 
-8. **Nothing in the product records outcomes.** The dashboard has no outcome UI, and
-    `socket.recordOutcome` (`webapp-react/src/lib/api.js`) emits `record_outcome`, which has no
-    server handler. Outcomes arrive only through `POST /api/outcomes`, so calibration, walk-forward
-    and the loss-streak gate stay empty until a client (or the EA) reports closed trades.
-9. **A loss reported without `pnlPct` counts as 0.0%** toward the daily/weekly loss limits (only
-    the streak and trade count move). Send `pnlPct` with every outcome for the breaker to be exact.
-
-10. **Drawdown breaker and cash flows.** `peak_balance` only rises and the balance comes from the EA,
+8. **`POST /api/outcomes` still accepts a WIN/LOSS with no `pnlPct`.** The dashboard now requires it
+   and the API answers such a request with a `warning` (and logs it), but a client that omits it
+   still moves only the streak and trade count, not the daily/weekly loss limits. Making it a hard
+   422 would break any existing integration, so that is an owner decision.
+9. **Drawdown breaker and cash flows.** `peak_balance` only rises and the balance comes from the EA,
     so a withdrawal larger than `MAX_DRAWDOWN_PCT` of the account reads as drawdown and opens the
     breaker, and there is no reset path. Needs an owner decision (explicit reset endpoint, or EA
     cash-flow events) rather than a guess.
-11. **Calibration Brier score is in-sample.** `Calibrator.fit` scores the isotonic curve on the same
+10. **Calibration Brier score is in-sample.** `Calibrator.fit` scores the isotonic curve on the same
     data it was fitted to, which flatters it. Report a cross-validated figure before quoting it to a
     buyer.
+
+11. **`webapp-react/src/lib/api.js` is imported by nothing.** The app uses its own `omniFetch` in
+    `App.jsx` (API base URL, session reset on 401). `api.js` also carries a stale
+    `recordOutcome(signalId, outcome)` that cannot send P&L and a `socket.recordOutcome` for an event
+    the server never handles. Delete it or make it the one client; leaving it invites the wrong one.
+12. **The Closed-trades UI is verified in jsdom, not a real browser.** Logic and behaviour have 102
+    tests; the three-line hook in `SignalsTab` (`App.jsx`) is verified by the build only, and
+    `App.jsx` itself has no tests. Click through it once on a real device after deploying.
 
 ## Rules learned the hard way (in addition to AGENTS.md)
 
