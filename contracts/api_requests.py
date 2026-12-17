@@ -88,6 +88,21 @@ class OutcomeRequest(_Req):
             return {**data, "outcome": data["outcome"].strip().upper()}
         return data
 
+    @model_validator(mode="after")
+    def _result_matches_its_sign(self) -> OutcomeRequest:
+        """A WIN cannot lose money and a LOSS cannot make it. Accepting a mislabelled
+        outcome would feed the wrong sign into the daily/weekly loss limits (a LOSS
+        with a positive pnl *raises* the running total and hides a real loss)."""
+        for name in ("pnlPct", "pnlR"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if self.outcome == "WIN" and value < 0:
+                raise ValueError(f"{name} is negative ({value}) but the outcome is WIN")
+            if self.outcome == "LOSS" and value > 0:
+                raise ValueError(f"{name} is positive ({value}) but the outcome is LOSS")
+        return self
+
 
 # ---------------------------------------------------------------- MT5 EA
 class EaBalanceRequest(_Req):

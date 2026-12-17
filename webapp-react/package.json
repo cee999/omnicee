@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build && node scripts/inject-sw-build-id.mjs",
     "preview": "vite preview --port 4173",
-    "test": "node --test"
+    "test": "npm run test:lib && npm run test:ui",
+    "test:lib": "node --test src/lib/explain.test.js",
+    "test:ui": "vitest run"
   },
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
@@ -25,5 +27,11 @@
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "4.24.0"
+  },
+  "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "jsdom": "^25.0.1",
+    "vitest": "^2.1.9"
   }
 }

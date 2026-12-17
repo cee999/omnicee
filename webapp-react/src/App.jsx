@@ -13,6 +13,8 @@ import DecisionDesk from './components/DecisionDesk.jsx';
 import './components/login.css';
 import { useIsMobile, useSwipe, cycleIndex } from './lib/mobile.js';
 import { SystemStatusPanel } from './components/SystemStatusPanel.jsx';
+import { OutcomesSection } from './components/OutcomesSection.jsx';
+import { errorForResponse } from './lib/http.js';
 
 const SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'USDJPY', 'USOIL', 'UUP'];
 const SYMBOL_LABEL = { UUP: 'DXY', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
@@ -1300,12 +1302,7 @@ async function omniFetch(path, timeoutMs = 12000, options = {}) {
       err.code = 'AUTH_REQUIRED';
       throw err;
     }
-    if (res.status === 409 || res.status === 429) {
-      const err = new Error(`HTTP ${res.status}`);
-      err.soft = true;
-      throw err;
-    }
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) throw await errorForResponse(res); // 409/429 stay `soft`, as before
     return await res.json();
   } finally {
     clearTimeout(timer);
@@ -2950,7 +2947,7 @@ function OpportunitiesTab({ opportunities, mode, onOpenChart }) {
   );
 }
 
-function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, onOpenChart }) {
+function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, onOpenChart }) {
   const [expanded, setExpanded] = useState(null);
   const [desk, setDesk] = useState('ALL');
   const [onlyFire, setOnlyFire] = useState(true);
@@ -3179,6 +3176,7 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, onOpenC
           })}
         </div>
       )}
+      <OutcomesSection signals={signals} request={omniFetch} enabled={mode === 'live'} />
     </div>
   );
 }
@@ -3907,7 +3905,7 @@ export default function OmniceeDashboard() {
               <OpportunitiesTab opportunities={feed.opportunities} mode={feed.mode} onOpenChart={openChart} />
             )}
             {activeTab === 'SIGNALS' && (
-              <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} onOpenChart={openChart} />
+              <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
             {activeTab === 'NEWS' && <NewsTab news={feed.news} mode={feed.mode} />}
             {activeTab === 'ANALYSIS' && (
