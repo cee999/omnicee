@@ -264,6 +264,42 @@ def test_non_finite_pnl_r_is_rejected(env):
     assert any("pnlR" in e["loc"] for e in r.json()["detail"])
 
 
+@pytest.mark.parametrize("body,field", [
+    ({"outcome": "LOSS", "pnlPct": 1.0}, "pnlPct"),
+    ({"outcome": "WIN", "pnlPct": -0.5}, "pnlPct"),
+    ({"outcome": "LOSS", "pnlR": 2.0}, "pnlR"),
+    ({"outcome": "WIN", "pnlR": -1.0}, "pnlR"),
+    ({"outcome": "LOSS", "pnlPct": -1.0, "pnlR": 1.0}, "pnlR"),
+])
+def test_an_outcome_whose_result_contradicts_its_sign_is_refused_and_leaves_nothing(env, body, field):
+    r = env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-x", **body})
+    assert r.status_code == 422 and field in r.text
+    assert env.db.outcomes == [] and env.engine.recorded == []
+
+
+@pytest.mark.parametrize("body", [
+    {"outcome": "WIN", "pnlPct": 2.0, "pnlR": 1.5}, {"outcome": "LOSS", "pnlPct": -1.0, "pnlR": -1.0},
+    {"outcome": "WIN", "pnlPct": 0.0}, {"outcome": "LOSS", "pnlPct": 0.0},
+    {"outcome": "BE", "pnlPct": -0.05}, {"outcome": "BE", "pnlPct": 0.05},
+])
+def test_consistent_outcomes_are_accepted(env, body):
+    assert env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-y", **body}).status_code == 200
+
+
+@pytest.mark.parametrize("outcome", ["WIN", "LOSS"])
+def test_a_result_without_pnl_pct_says_the_loss_limits_were_not_updated(env, outcome):
+    r = env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-w", "outcome": outcome})
+    assert r.status_code == 200 and "loss limits were not updated" in r.json()["warning"]
+
+
+@pytest.mark.parametrize("body", [
+    {"outcome": "WIN", "pnlPct": 1.0}, {"outcome": "LOSS", "pnlPct": -1.0}, {"outcome": "BE"},
+])
+def test_no_warning_when_pnl_pct_was_supplied_or_the_trade_was_break_even(env, body):
+    r = env.c.post("/api/outcomes", headers=DASH, json={"signalId": "sig-n", **body})
+    assert "warning" not in r.json()
+
+
 def test_outcome_without_pnl_moves_only_the_counts(env):
     env.c.post("/api/outcomes", headers=DASH, json={"signalId": "s", "outcome": "LOSS"})
     assert env.engine.recorded == [("LOSS", 0.0)]

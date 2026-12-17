@@ -28,4 +28,5 @@ jobs:
           cache: npm
           cache-dependency-path: webapp-react/package-lock.json
       - run: npm --prefix webapp-react ci --include=dev
+      - run: npm --prefix webapp-react test
       - run: npm --prefix webapp-react run build
