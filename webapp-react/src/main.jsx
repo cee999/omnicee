@@ -2,6 +2,8 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
 import { registerServiceWorker } from './registerServiceWorker.js';
+import '@fontsource-variable/instrument-sans';
+import '@fontsource-variable/newsreader';
 import './index.css';
 
 // Root crash net: never leave a blank white page if the tree throws before App mounts.

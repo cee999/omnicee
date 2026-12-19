@@ -9,6 +9,8 @@ import {
   Layers, Target,
   Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download,
 } from 'lucide-react';
+import DecisionDesk from './components/DecisionDesk.jsx';
+import './components/login.css';
 import { useIsMobile, useSwipe, cycleIndex } from './lib/mobile.js';
 import { SystemStatusPanel } from './components/SystemStatusPanel.jsx';
 import { OutcomesSection } from './components/OutcomesSection.jsx';
@@ -214,22 +216,21 @@ function ThemeStyle() {
       /* fonts loaded from index.html — avoid double-fetch */
       /* Lighter institutional dark — readable slate, not pure black */
       .omni-root {
-        --void: #0b1220; --panel: #1e293b; --panel2: #243044;
-        --border: #334155; --borderBright: #475569;
-        --emerald: #34d399; --emeraldDim: #059669;
-        --gold: #fbbf24; --coral: #f87171; --blue: #60a5fa;
-        --cyan: #22d3ee; --violet: #a78bfa;
-        --text: #f1f5f9; --textDim: #cbd5e1; --textFaint: #94a3b8;
-        --ring: #34d399;
+        --void: #0B1A22; --panel: #112630; --panel2: #17323E;
+        --border: #24434F; --borderBright: #37606E;
+        --emerald: #56C7A8; --emeraldDim: #2F9C80;
+        --gold: #E3B04B; --brass: #E3B04B; --coral: #EE7566; --blue: #7DA6D6;
+        --cyan: #6FC4D4; --violet: #A99BD8;
+        --text: #E9F0F2; --textDim: #A4BAC2; --textFaint: #7C97A1;
+        --ring: #E3B04B;
         --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
-        --glass: rgba(30, 41, 59, 0.72);
-        --glass2: rgba(36, 48, 68, 0.65);
-        --glassBorder: rgba(148, 163, 184, 0.18);
-        --inkOnAccent: #0b1220;
-        background: radial-gradient(1200px 600px at 10% -10%, rgba(52,211,153,0.08), transparent 50%),
-          radial-gradient(900px 500px at 100% 0%, rgba(96,165,250,0.07), transparent 45%),
-          var(--void); color: var(--text);
-        font-family: 'Inter', system-ui, sans-serif;
+        --glass: #112630;
+        --glass2: #17323E;
+        --glassBorder: #24434F;
+        --inkOnAccent: #0B1A22;
+        --r-panel: 12px; --r-chip: 999px; --r-ctl: 8px;
+        background: var(--void); color: var(--text);
+        font-family: 'Instrument Sans Variable', system-ui, sans-serif;
         font-size: 16px;
         line-height: 1.45;
         width: 100%;
@@ -248,24 +249,23 @@ function ThemeStyle() {
         color-scheme: dark;
       }
       .omni-root[data-theme="light"] {
-        --void: #eef2f7; --panel: #ffffff; --panel2: #f8fafc;
-        --border: #d8e0ea; --borderBright: #94a3b8;
-        --emerald: #059669; --emeraldDim: #047857;
-        --gold: #d97706; --coral: #dc2626; --blue: #2563eb;
-        --cyan: #0891b2; --violet: #7c3aed;
-        --text: #0f172a; --textDim: #334155; --textFaint: #64748b;
-        --ring: #059669;
-        --glass: rgba(255, 255, 255, 0.82);
-        --glass2: rgba(248, 250, 252, 0.9);
-        --glassBorder: rgba(15, 23, 42, 0.08);
-        --inkOnAccent: #ffffff;
-        background: radial-gradient(1200px 600px at 10% -10%, rgba(5,150,105,0.08), transparent 50%),
-          radial-gradient(900px 500px at 100% 0%, rgba(37,99,235,0.07), transparent 45%),
-          var(--void);
+        --void: #EDF2F4; --panel: #FFFFFF; --panel2: #F4F8F9;
+        --border: #D3DEE2; --borderBright: #9DB2BA;
+        --emerald: #17806A; --emeraldDim: #0F6552;
+        --gold: #9C6F12; --brass: #9C6F12; --coral: #C23F31; --blue: #2F6FB0;
+        --cyan: #1B7F93; --violet: #6B5BB0;
+        --text: #0B1A22; --textDim: #3C525C; --textFaint: #5F7681;
+        --ring: #9C6F12;
+        --glass: #FFFFFF;
+        --glass2: #F4F8F9;
+        --glassBorder: #D3DEE2;
+        --inkOnAccent: #FFFFFF;
+        background: var(--void);
         color-scheme: light;
       }
-      .omni-root .font-display { font-family: 'Orbitron', sans-serif; letter-spacing: 0.06em; }
-      .omni-root .font-mono { font-family: 'JetBrains Mono', monospace; }
+      .omni-root .font-display { font-family: 'Newsreader Variable', Georgia, serif; letter-spacing: 0; font-weight: 500; }
+      .omni-root .font-mono { font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+      .omni-root .tabular-nums, .omni-root .dk-num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
       /* ui-ux-pro-max: accessible focus + reduced motion + mobile resilience */
       .omni-root button:focus-visible,
       .omni-root a:focus-visible,
@@ -289,37 +289,28 @@ function ThemeStyle() {
         .omni-root input, .omni-root select, .omni-root textarea { font-size: 16px !important; }
       }
       .omni-panel {
-        background: var(--glass);
-        border: 1px solid var(--glassBorder);
-        border-radius: 14px;
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: var(--r-panel);
         max-width: 100%;
-        backdrop-filter: blur(16px) saturate(1.2);
-        -webkit-backdrop-filter: blur(16px) saturate(1.2);
-        box-shadow: 0 4px 24px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255,255,255,0.06);
-        transition: border-color 180ms ease, box-shadow 180ms ease;
+        transition: border-color 180ms ease;
       }
-      .omni-panel:hover {
-        border-color: color-mix(in srgb, var(--emerald) 40%, var(--glassBorder));
-      }
+      .omni-panel:hover { border-color: var(--borderBright); }
       .omni-panel2 {
-        background: var(--glass2);
-        border: 1px solid var(--glassBorder);
-        border-radius: 12px;
+        background: var(--panel2);
+        border: 1px solid var(--border);
+        border-radius: 10px;
         max-width: 100%;
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
       }
       .omni-topbar {
-        background: var(--glass);
-        border-color: var(--glassBorder);
-        backdrop-filter: blur(16px) saturate(1.2);
-        -webkit-backdrop-filter: blur(16px) saturate(1.2);
+        background: var(--void);
+        border-color: var(--border);
       }
       .omni-badge {
         display: inline-flex; align-items: center; gap: 4px;
-        font-family: 'JetBrains Mono', monospace;
-        font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em;
-        padding: 2px 8px; border-radius: 999px;
+        font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-weight: 600;
+        font-size: 11px; text-transform: none; letter-spacing: 0.01em;
+        padding: 2px 9px; border-radius: 999px;
         border: 1px solid var(--border); background: var(--panel2);
       }
       .omni-badge-buy { color: var(--emerald); border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.08); }
@@ -462,7 +453,7 @@ function ThemeStyle() {
       .omni-root a:focus-visible,
       .omni-root input:focus-visible,
       .omni-root [tabindex]:focus-visible {
-        outline: 2px solid var(--emerald);
+        outline: 2px solid var(--ring);
         outline-offset: 2px;
       }
       .omni-root button:not(:disabled),
@@ -1075,6 +1066,35 @@ function ThemeStyle() {
         display: none !important;
         pointer-events: none !important;
       }
+
+      /* ── shell: calm navigation, left rail on desktop ─────────────────── */
+      .omni-nav-btn span {
+        font-family: 'Instrument Sans Variable', system-ui, sans-serif !important;
+        text-transform: none !important; letter-spacing: 0 !important;
+        font-size: 11.5px !important; font-weight: 600; line-height: 1.1 !important;
+      }
+      .omni-nav-btn[aria-current="page"] { color: var(--text) !important; background: var(--panel2) !important; border-top-color: var(--brass) !important; }
+      .omni-nav-btn[aria-current="page"] svg { color: var(--brass); }
+      .omni-nav-btn:not([aria-current="page"]) { color: var(--textDim) !important; }
+      .omni-nav-btn:not([aria-current="page"]):hover { background: color-mix(in srgb, var(--panel2) 60%, transparent) !important; color: var(--text) !important; }
+      @media (min-width: 1024px) {
+        .omni-root { padding-left: calc(96px + env(safe-area-inset-left, 0px)); }
+        .omni-nav {
+          position: fixed !important; top: 0; left: 0; bottom: 0; width: 96px;
+          flex-direction: column !important; justify-content: flex-start !important; gap: 6px !important;
+          padding: 20px 10px !important; background: var(--void);
+          border-right: 1px solid var(--border); z-index: 20;
+        }
+        .omni-nav-btn { flex: 0 0 auto !important; width: 100%; min-height: 66px !important; border-radius: 12px !important; gap: 6px !important; }
+        .omni-nav-btn[aria-current="page"] { border-top-color: transparent !important; box-shadow: inset 3px 0 0 var(--brass); }
+        .omni-ticker-wrap { display: none; }
+      }
+
+      /* ── older screens: keep their layout, calm the typography ─────────── */
+      .omni-root .uppercase { text-transform: none !important; }
+      .omni-root .tracking-wider, .omni-root .tracking-wide, .omni-root .tracking-widest { letter-spacing: 0.01em !important; }
+      .omni-root .font-mono { letter-spacing: 0; }
+      .omni-root [class*="text-[9px]"], .omni-root [class*="text-[10px]"] { font-size: 11.5px !important; }
     `}</style>
   );
 }
@@ -1099,9 +1119,9 @@ function Pill({ children, tone = 'neutral' }) {
 function SectionHeader({ icon: Icon, title, sub }) {
   return (
     <div className="flex items-center gap-2 mb-3">
-      <Icon size={15} style={{ color: 'var(--gold)' }} />
-      <h2 className="font-display text-[13px] tracking-widest uppercase" style={{ color: 'var(--text)' }}>{title}</h2>
-      {sub && <span className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>{sub}</span>}
+      <Icon size={16} style={{ color: 'var(--textFaint)' }} />
+      <h2 className="font-display text-[20px]" style={{ color: 'var(--text)' }}>{title}</h2>
+      {sub && <span className="text-[12.5px]" style={{ color: 'var(--textFaint)' }}>{sub}</span>}
     </div>
   );
 }
@@ -1385,162 +1405,99 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
   const green = 'var(--emerald)';
   const red = 'var(--coral)';
 
+  const submit = (e) => {
+    e.preventDefault();
+    if (busy) return;
+    if (step === 'email') { if (email.includes('@')) requestCode(); }
+    else if (code.length === 6) verifyCode();
+  };
+
   return (
-    <div style={{
-      minHeight: '100vh',
-      width: '100%',
-      display: 'flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 16,
-      background: bg,
-      color: text,
-      fontFamily: "Inter, system-ui, sans-serif",
-      boxSizing: 'border-box',
-      colorScheme: theme === 'light' ? 'light' : 'dark',
-    }}>
-      <div style={{
-        width: '100%',
-        maxWidth: 420,
-        background: panel,
-        border: `1px solid ${border}`,
-        borderRadius: 14,
-        padding: 28,
-        boxShadow: '0 16px 48px rgba(0,0,0,0.18), 0 0 0 1px var(--glassBorder)',
-        position: 'relative',
-      }}>
-        {onToggleTheme && (
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === 'light' ? 'Dark mode' : 'Light mode'}
-            className="omni-chip"
-            style={{
-              position: 'absolute', top: 16, right: 16,
-              width: 40, height: 40, borderRadius: 10,
-              border: `1px solid ${border}`, background: panel2, color: text,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
-          </button>
-        )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 18 }}>
-          <div style={{
-            width: 40, height: 40, borderRadius: 10,
-            background: green, color: 'var(--inkOnAccent)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontWeight: 800, fontSize: 16,
-          }}>Ω</div>
-          <div>
-            <div style={{ fontSize: 16, letterSpacing: '0.18em', fontWeight: 700, color: text, fontFamily: "Orbitron, Inter, sans-serif" }}>OMNICEE</div>
-            <div style={{ fontSize: 11, color: faint, marginTop: 3, letterSpacing: '0.04em' }}>Institutional signal terminal · secure login</div>
+    <div className="lg">
+      <aside className="lg-story" aria-hidden="false">
+        <div className="lg-brand">
+          <span className="lg-mark">Ω</span>
+          <span className="lg-word">Omnicee</span>
+        </div>
+        <div className="lg-pitch">
+          <h1>Know why the engine is waiting, not only when it fires.</h1>
+          <p>Omnicee scores every market, shows how close each one is to qualifying, and explains every refusal in plain language before you risk a cent.</p>
+        </div>
+        <div className="lg-sample" role="img" aria-label="Example: Gold is waiting with a score of 55 against the 75 needed">
+          <div className="lg-sample-tag">Example of a verdict</div>
+          <div className="lg-srow">
+            <span className="lg-ssym">Gold</span>
+            <span className="lg-schip"><i />Waiting</span>
+            <span className="lg-strack"><b /><u /></span>
+            <span className="lg-swhy">Needs 20 more points to qualify. Smart-money agent disagrees with the setup.</span>
           </div>
         </div>
+      </aside>
 
-        <p style={{ fontSize: 13, lineHeight: 1.55, color: dim, margin: '0 0 18px' }}>
-          Enter your email for a one-time code. Session stays on this device.
-        </p>
+      <main className="lg-formwrap">
+        {onToggleTheme && (
+          <button type="button" className="lg-theme" onClick={onToggleTheme} aria-label={theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'}>
+            {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
+          </button>
+        )}
+        <form className="lg-card" onSubmit={submit} noValidate>
+          <div className="lg-mobilebrand"><span className="lg-mark">Ω</span><span className="lg-word">Omnicee</span></div>
+          <h2>{step === 'email' ? 'Sign in' : 'Check your email'}</h2>
+          <p className="lg-lede">
+            {step === 'email'
+              ? 'Enter your email and we will send a 6-digit code. Your session stays on this device.'
+              : `We sent a 6-digit code to ${email.trim()}. It expires in 10 minutes.`}
+          </p>
 
-        <label style={{ display: 'block', fontSize: 10, textTransform: 'uppercase', color: faint, marginBottom: 12 }}>
-          Email
-          <input
-            type="email"
-            value={email}
-            onChange={e => setEmail(e.target.value)}
-            placeholder="you@email.com"
-            autoComplete="email"
-            enterKeyHint="next"
-            aria-required="true"
-            style={{
-              display: 'block', width: '100%', marginTop: 6,
-              padding: '14px 14px', borderRadius: 10,
-              border: `1px solid ${border}`, background: panel2, color: text,
-              fontSize: 16, outline: 'none', boxSizing: 'border-box',
-              minHeight: 48,
-            }}
-          />
-        </label>
-
-        {step === 'code' && (
-          <label style={{ display: 'block', fontSize: 10, textTransform: 'uppercase', color: faint, marginBottom: 12 }}>
-            6-digit code
+          <label className="lg-field">
+            Email address
             <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={code}
-              onChange={e => setCode(e.target.value.replace(/\D/g, ''))}
-              placeholder="000000"
-              autoComplete="one-time-code"
-              enterKeyHint="done"
-              aria-label="Six digit verification code"
-              style={{
-                display: 'block', width: '100%', marginTop: 6,
-                padding: '12px 14px', borderRadius: 8,
-                border: `1px solid ${border}`, background: panel2, color: text,
-                fontSize: 20, letterSpacing: '0.35em', outline: 'none', boxSizing: 'border-box',
-              }}
+              className="lg-input" type="email" value={email} onChange={e => setEmail(e.target.value)}
+              placeholder="you@company.com" autoComplete="email" enterKeyHint="next" aria-required="true"
+              autoFocus={step === 'email'} readOnly={step === 'code'}
             />
           </label>
-        )}
 
-        {msg ? <div role="status" style={{ fontSize: 12, color: green, marginBottom: 10 }}>{msg}</div> : null}
-        {err ? <div role="alert" style={{ fontSize: 12, color: red, marginBottom: 10, lineHeight: 1.45 }}>{err}</div> : null}
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
-          {step === 'email' ? (
-            <button
-              type="button"
-              disabled={busy || !email.includes('@')}
-              onClick={requestCode}
-              aria-busy={busy ? 'true' : 'false'}
-              style={{
-                flex: 1, padding: '12px 14px', borderRadius: 8, border: 'none',
-                background: green, color: bg, fontWeight: 700, fontSize: 13,
-                cursor: busy ? 'wait' : 'pointer', opacity: (busy || !email.includes('@')) ? 0.55 : 1,
-                minHeight: 44,
-              }}
-            >
-              {busy ? 'Sending…' : 'Send code'}
-            </button>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => { setStep('email'); setErr(''); setMsg(''); }}
-                style={{
-                  padding: '12px 14px', borderRadius: 8, border: `1px solid ${border}`,
-                  background: panel2, color: dim, fontSize: 13, cursor: 'pointer',
-                }}
-              >
-                Back
-              </button>
-              <button
-                type="button"
-                disabled={busy || code.length !== 6}
-                onClick={verifyCode}
-                style={{
-                  flex: 1, padding: '12px 14px', borderRadius: 8, border: 'none',
-                  background: green, color: bg, fontWeight: 700, fontSize: 13,
-                  cursor: busy ? 'wait' : 'pointer', opacity: (busy || code.length !== 6) ? 0.55 : 1,
-                }}
-              >
-                {busy ? 'Checking…' : 'Log in'}
-              </button>
-            </>
+          {step === 'code' && (
+            <label className="lg-field">
+              Verification code
+              <input
+                className="lg-input lg-code" type="text" inputMode="numeric" maxLength={6} value={code}
+                onChange={e => setCode(e.target.value.replace(/\D/g, ''))} placeholder="000000"
+                autoComplete="one-time-code" enterKeyHint="done" aria-label="Six digit verification code" autoFocus
+              />
+            </label>
           )}
-        </div>
 
-        <div style={{
-          marginTop: 18, paddingTop: 14, borderTop: `1px solid ${border}`,
-          fontSize: 11, lineHeight: 1.5, color: faint, textAlign: 'center',
-        }}>
-          <div style={{ marginBottom: 4 }}>Phone: Add to Home Screen · Desktop: install icon</div>
-          <div style={{ color: dim }}>Developed by James Yelbert</div>
-        </div>
-      </div>
+          {msg ? <p role="status" className="lg-note ok">{msg}</p> : null}
+          {err ? <p role="alert" className="lg-note bad">{err}</p> : null}
+
+          <div className="lg-actions">
+            {step === 'email' ? (
+              <button type="submit" className="lg-btn primary" disabled={busy || !email.includes('@')} aria-busy={busy ? 'true' : 'false'}>
+                {busy ? 'Sending code' : 'Email me a code'}
+              </button>
+            ) : (
+              <>
+                <button type="button" className="lg-btn" disabled={busy} onClick={() => { setStep('email'); setCode(''); setErr(''); setMsg(''); }}>Change email</button>
+                <button type="submit" className="lg-btn primary" disabled={busy || code.length !== 6}>
+                  {busy ? 'Checking' : 'Sign in'}
+                </button>
+              </>
+            )}
+          </div>
+          {step === 'code' && (
+            <p style={{ marginTop: 16 }}>
+              <button type="button" className="lg-text" disabled={busy} onClick={requestCode}>Send a new code</button>
+            </p>
+          )}
+
+          <div className="lg-foot">
+            On a phone, use Add to Home Screen. On a computer, use the install icon in the address bar.<br />
+            Developed by James Yelbert
+          </div>
+        </form>
+      </main>
     </div>
   );
 }
@@ -1549,7 +1506,7 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
    documented REST routes, on failure it falls back to the original
    self-contained simulator so the dashboard is never just a blank
    loading screen. ──────────────────────────────────────────────────── */
-function useLiveFeed() {
+function useLiveFeed(authKey) {
   const [mode, setMode] = useState('live'); // always show shell; never blank on checking
   const [now, setNow] = useState(Date.now());
   const [prices, setPrices] = useState(() => {
@@ -1574,6 +1531,7 @@ function useLiveFeed() {
   });
   const [signalToast, setSignalToast] = useState(null);
   const [auditLog, setAuditLog] = useState([]);
+  const [engineHealth, setEngineHealth] = useState(null);
   const [equityCurve, setEquityCurve] = useState([]);
   const [stats, setStats] = useState(null);
   const [outlook, setOutlook] = useState(null);
@@ -1769,6 +1727,8 @@ function useLiveFeed() {
       } catch (_) { /* stats optional */ }
     };
     const pullSlow = async () => {
+      try { const r = await recordFetch('audit-trail', omniFetch('/api/audit-trail?limit=50')); if (!cancelled && r.ok) setAuditLog([...(r.nearMisses||[]), ...(r.entries||[])].slice(0, 50)); } catch (_) {}
+      try { const r = await recordFetch('health', omniFetch('/api/health')); if (!cancelled && (r.ok || r.status === 'ok')) { setFeedHealth(r.feeds); setEngineHealth(r.engine || null); } } catch (_) {}
       try { const r = await recordFetch('outlook', omniFetch('/api/outlook')); if (!cancelled && r.ok) setOutlook(r.outlook); } catch (_) {}
       try { const r = await recordFetch('desk-brief', omniFetch('/api/desk-brief')); if (!cancelled && r.ok) setDeskBrief(r); } catch (_) {}
       try {
@@ -1787,8 +1747,6 @@ function useLiveFeed() {
       } catch (_) {}
       try { const r = await recordFetch('levels', omniFetch('/api/levels')); if (!cancelled && r.ok && r.levels) setLevels(r.levels); } catch (_) {}
       try { const r = await recordFetch('heatmap', omniFetch('/api/heatmap')); if (!cancelled && r.ok) setHeatmapTiles(r.tiles); } catch (_) {}
-      try { const r = await recordFetch('audit-trail', omniFetch('/api/audit-trail?limit=50')); if (!cancelled && r.ok) setAuditLog([...(r.nearMisses||[]), ...(r.entries||[])].slice(0, 50)); } catch (_) {}
-      try { const r = await recordFetch('health', omniFetch('/api/health')); if (!cancelled && r.ok) setFeedHealth(r.feeds); } catch (_) {}
       try {
         const r = await omniFetch('/health');
         if (!cancelled && r.ok) {
@@ -1837,7 +1795,7 @@ function useLiveFeed() {
     const fastTimer = setInterval(pullFast, 2500);
     const slowTimer = setInterval(pullSlow, 20000);
     return () => { cancelled = true; clearInterval(fastTimer); clearInterval(slowTimer); };
-  }, [mode]);
+  }, [mode, authKey]);
 
   /* FIX (Known gap #1): "Prices tick from signals, not a true feed ...
      connectOmniceeSocket()'s market handler is the fix if you switch to
@@ -2158,10 +2116,10 @@ function useLiveFeed() {
       try { socket?.disconnect(); } catch (_) {}
       setSocketLive(false);
     };
-  }, [mode]);
+  }, [mode, authKey]);
 
   return {
-    now, prices, quotes, changes, flash, signals, calendar, levels, auditLog, equityCurve, equityCurveLive,
+    now, prices, quotes, changes, flash, signals, calendar, levels, auditLog, engineHealth, equityCurve, equityCurveLive,
     stats, outlook, heatmapTiles, feedHealth, uptimeSec, accountBalance, socketLive, analysisLive, cryptoVolAlerts,
     news, sentiment, journalStats, learningProfiles, relativeStrength, opportunities, hurstBoard, deskBrief, fetchErrors,
     mode, connected: mode === 'live', wakingBackend, wakeAttempts, eaAuthIssue,
@@ -2193,19 +2151,20 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
   return (
     <div className="omni-topbar flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-2.5 border-b shrink-0">
       <div className="flex items-center gap-2 shrink-0">
-        <div className="w-7 h-7 rounded flex items-center justify-center font-display text-[12px] font-bold"
-          style={{ background: 'var(--emerald)', color: 'var(--inkOnAccent)' }}>Ω</div>
-        <span className="font-display text-sm tracking-[0.12em] hidden xs:inline sm:inline" style={{ color: 'var(--text)' }}>OMNICEE</span>
+        <div className="w-8 h-8 rounded-lg flex items-center justify-center font-display text-[17px]"
+          style={{ background: 'var(--panel2)', color: 'var(--brass)', border: '1px solid var(--border)' }}>Ω</div>
+        <span className="font-display text-[21px] hidden xs:inline sm:inline" style={{ color: 'var(--text)', letterSpacing: '-0.01em', fontWeight: 600 }}>Omnicee</span>
       </div>
       <div className="flex-1 flex items-center gap-2 min-w-0 max-w-full sm:max-w-md omni-hide-xs">
-        <Terminal size={13} style={{ color: 'var(--gold)' }} />
+        <Terminal size={14} style={{ color: 'var(--textFaint)' }} />
         <input
           value={cmd}
           onChange={e => setCmd(e.target.value)}
           onKeyDown={e => { if (e.key === 'Enter' && cmd.trim()) { onCommand(cmd.trim()); setCmd(''); } }}
-          placeholder="TAB OR SYMBOL, THEN ⏎"
-          className="omni-cmd font-mono text-[11px] w-full bg-transparent outline-none tracking-wider uppercase"
-          style={{ color: 'var(--gold)', borderBottom: '1px solid var(--border)' }}
+          placeholder="Jump to a tab or market"
+          aria-label="Jump to a tab or market"
+          className="omni-cmd text-[13px] w-full bg-transparent outline-none"
+          style={{ color: 'var(--text)', borderBottom: '1px solid var(--border)' }}
         />
       </div>
       <div className="flex items-center gap-2 sm:gap-3 ml-auto shrink-0">
@@ -2229,23 +2188,23 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
         >
           {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>
-        <span className="flex items-center gap-1.5 font-mono text-[10px] sm:text-[11px] uppercase" style={{ color: status.color }}>
+        <span className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: status.color }}>
           <Circle size={7} fill="currentColor" className={status.pulse ? 'omni-pulse' : ''} />
           {status.label}
         </span>
         {mode === 'live' && (
           <>
             <span
-              className="font-mono text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded hidden sm:inline"
-              style={{ color: socketLive ? 'var(--emerald)' : 'var(--textFaint)', border: `1px solid ${socketLive ? 'var(--emerald)' : 'var(--border)'}` }}
+              className="text-[11.5px] px-2 py-0.5 rounded-full hidden sm:inline"
+              style={{ color: socketLive ? 'var(--emerald)' : 'var(--textDim)', border: `1px solid ${socketLive ? 'var(--emerald)' : 'var(--border)'}` }}
               title={socketLive ? 'Tick-by-tick prices over Socket.IO' : 'Falling back to 5s REST polling'}
             >
-              {socketLive ? 'push' : 'poll'}
+              {socketLive ? 'Live push' : 'Polling'}
             </span>
-            <span className="font-mono text-[9px] px-1.5 py-0.5 rounded uppercase tracking-wider hidden xs:inline"
-              style={{ color: analysisLive ? 'var(--gold)' : 'var(--textFaint)', border: `1px solid ${analysisLive ? 'var(--gold)' : 'var(--border)'}` }}
+            <span className="text-[11.5px] px-2 py-0.5 rounded-full hidden xs:inline"
+              style={{ color: analysisLive ? 'var(--brass)' : 'var(--textDim)', border: `1px solid ${analysisLive ? 'var(--brass)' : 'var(--border)'}` }}
               title={analysisLive ? `${analysisLive.symbol || ''} ${analysisLive.timeframe || ''}` : '—'}>
-              {analysisLive ? `scan ${analysisLive.symbol || ''}`.trim() : 'scan —'}
+              {analysisLive ? `Scanning ${analysisLive.symbol || ''}`.trim() : 'Idle'}
             </span>
           </>
         )}
@@ -2260,11 +2219,11 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
           <button
             type="button"
             onClick={onLogout}
-            className="font-mono text-[10px] uppercase tracking-wider px-2 py-1 rounded"
+            className="text-[13px] font-semibold px-3 py-1.5 rounded-lg"
             style={{ color: 'var(--textDim)', border: '1px solid var(--border)', background: 'var(--panel2)' }}
-            title="Sign out / switch account"
+            title="Sign out or switch account"
           >
-            Logout
+            Sign out
           </button>
         )}
       </div>
@@ -3077,10 +3036,9 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
       </div>
 
       {filtered.length === 0 ? (
-        <div className="omni-panel p-6 font-mono text-[12px] text-center" style={{ color: 'var(--textFaint)' }}>
-          {socketLive
-            ? 'No signals'
-            : 'Reconnecting…'}
+        <div className="omni-panel p-8 text-[14px] text-center leading-relaxed" style={{ color: 'var(--textDim)' }}>
+          No signals right now. The engine only issues one when a market clears every check.
+          Open Home to see how close each market is and what is holding it back.
         </div>
       ) : (
         <div className="omni-signals-list">
@@ -3647,33 +3605,33 @@ function InstallBanner({ installEvt, onInstalled, loggedIn }) {
 
   return (
     <div className="px-2 pt-2">
-      <div className="omni-panel px-3 py-2 flex flex-wrap items-center gap-2" style={{ borderColor: 'var(--emerald)' }}>
-        <Download size={14} style={{ color: 'var(--emerald)' }} />
-        <div className="flex-1 min-w-[140px] font-mono text-[11px]" style={{ color: 'var(--text)' }}>
-          Install OMNICEE on this device
-          <div className="text-[10px]" style={{ color: 'var(--textFaint)' }}>
+      <div className="flex items-center gap-3 px-3 py-2 rounded-xl" style={{ border: '1px solid var(--border)', background: 'var(--panel)' }}>
+        <Download size={16} style={{ color: 'var(--textDim)', flex: 'none' }} aria-hidden="true" />
+        <div className="flex-1 min-w-0 text-[14px] font-semibold" style={{ color: 'var(--text)' }}>
+          Install Omnicee on this device
+          <div className="text-[12.5px] font-normal omni-hide-xs" style={{ color: 'var(--textDim)' }}>
             {installEvt
-              ? 'Tap Install — works offline shell + home screen icon'
+              ? 'Adds a home screen icon and opens instantly.'
               : isIosSafari()
-                ? 'iPhone: Share → Add to Home Screen'
-                : 'Chrome/Edge: Install button, or address-bar install icon, or menu → Install app'}
+                ? 'On iPhone: tap Share, then Add to Home Screen.'
+                : 'Use the install icon in the address bar, or the browser menu.'}
           </div>
         </div>
         <button
           type="button"
           onClick={onInstallClick}
-          className="font-mono text-[10px] uppercase px-3 py-1.5 rounded font-semibold"
-          style={{ background: 'var(--emerald)', color: 'var(--inkOnAccent)' }}
+          className="text-[13px] px-3 py-1.5 rounded-lg font-semibold"
+          style={{ background: 'var(--panel2)', color: 'var(--brass)', border: '1px solid var(--borderBright)' }}
         >
           {installEvt ? 'Install' : isIosSafari() ? 'How to add' : 'Install'}
         </button>
         <button
           type="button"
           onClick={dismissForever}
-          className="font-mono text-[10px] px-2 py-1 rounded"
-          style={{ color: 'var(--textFaint)', border: '1px solid var(--border)' }}
+          className="text-[13px] px-2 py-1.5 rounded-lg"
+          style={{ color: 'var(--textDim)' }}
         >
-          Done / Later
+          Not now
         </button>
       </div>
       {iosHelp && (
@@ -3852,7 +3810,9 @@ export default function OmniceeDashboard() {
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
-  const feed = useLiveFeed();
+  // authKey: restart polling and the socket the moment a session exists. Without it both
+  // started before login (rejected), then waited for the next 20 s tick / never upgraded to push.
+  const feed = useLiveFeed(user?.token || null);
 
   // MUST stay above any conditional return — React crashes (blank screen after login)
   // if hook count changes between "logged out" and "logged in" renders.
@@ -3931,7 +3891,15 @@ export default function OmniceeDashboard() {
       <div className="flex flex-col flex-1 min-h-0" style={{ minHeight: 0 }}>
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
-            {activeTab === 'DASH' && <DashTab prices={feed.prices} quotes={feed.quotes} changes={feed.changes} mode={feed.mode} analysisLive={feed.analysisLive} socketLive={feed.socketLive} cryptoVolAlerts={feed.cryptoVolAlerts} onOpenChart={openChart} />}
+            {activeTab === 'DASH' && (
+              <DecisionDesk
+                symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
+                auditLog={feed.auditLog} signals={feed.signals} quotes={feed.quotes} prices={feed.prices} changes={feed.changes}
+                engine={feed.engineHealth} feedHealth={feed.feedHealth} accountBalance={feed.accountBalance}
+                deskBrief={feed.deskBrief} calendar={feed.calendar} now={feed.now || Date.now()}
+                onOpenChart={openChart}
+              />
+            )}
             {activeTab === 'CHARTS' && <ChartsTab quotes={feed.quotes} mode={feed.mode} signals={feed.signals} theme={theme} chartSymbol={chartSymbol} onSymbolChange={setChartSymbol} />}
             {activeTab === 'OPPS' && (
               <OpportunitiesTab opportunities={feed.opportunities} mode={feed.mode} onOpenChart={openChart} />

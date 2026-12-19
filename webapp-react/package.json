@@ -7,9 +7,13 @@
     "dev": "vite",
     "build": "vite build && node scripts/inject-sw-build-id.mjs",
     "preview": "vite preview --port 4173",
-    "test": "vitest run"
+    "test": "npm run test:lib && npm run test:ui",
+    "test:lib": "node --test src/lib/explain.test.js",
+    "test:ui": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource-variable/newsreader": "^5.3.1",
     "@vitejs/plugin-react": "^4.3.1",
     "autoprefixer": "^10.4.19",
     "lucide-react": "^0.383.0",

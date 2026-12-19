@@ -18,17 +18,17 @@ body {
   max-width: 100vw;
   margin: 0;
   overflow-x: hidden;
-  background: #0b1220;
-  color: #f1f5f9;
-  font-family: Inter, system-ui, sans-serif;
+  background: #0B1A22;
+  color: #E9F0F2;
+  font-family: 'Instrument Sans Variable', system-ui, sans-serif;
   font-size: 16px;
   line-height: 1.45;
   -webkit-font-smoothing: antialiased;
 }
 html[data-theme="light"] body,
 body:has(.omni-root[data-theme="light"]) {
-  background: #eef2f7;
-  color: #0f172a;
+  background: #EDF2F4;
+  color: #0B1A22;
 }
 #root {
   width: 100%;
