@@ -62,6 +62,7 @@ from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
 from feeds.myfxbook import MyfxbookFeed
 from feeds.news import fetch_news
+from feeds.premium_feeds import KrakenFeed, StockDataPoller, TwelveDataPoller
 from feeds.rest_pollers import (
     AlphaVantageSentiment,
     BiQuotePoller,
@@ -74,7 +75,7 @@ from feeds.rest_pollers import (
 )
 from feeds.ws_feeds import BinanceFeed, DerivFeed, FinnhubWS
 from orchestrator.engine import Orchestrator
-from services.auth import timing_safe_eq
+from services.auth import AuthBackendUnavailable, timing_safe_eq
 
 log = logging.getLogger("omnicee.api.server")
 
@@ -405,12 +406,16 @@ async def auth_email_logout(request: Request, body: LogoutRequest | None = None)
     return {"ok": True}
 
 
-@router.get("/auth/me")
-async def auth_me(request: Request, token: str | None = None) -> dict[str, Any]:
+@router.get("/auth/me", response_model=None)
+async def auth_me(request: Request, token: str | None = None) -> dict[str, Any] | JSONResponse:
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         return {"ok": False, "email": None}
-    email = await asyncio.to_thread(auth.session_email, token)
+    try:
+        email = await asyncio.to_thread(auth.session_email, token)
+    except AuthBackendUnavailable:
+        return JSONResponse({"ok": False, "email": None, "error": "auth backend unavailable",
+                             "retryable": True}, status_code=503)
     return {"ok": bool(email), "email": email}
 
 
@@ -814,6 +819,14 @@ async def start_backend(app) -> dict[str, Any]:
     spawn_feed(BinanceFeed(symbols, fm.on_price))
     if cfg.FINNHUB_API_KEY:
         spawn_feed(FinnhubWS(cfg.FINNHUB_API_KEY, symbols, fm.on_price))
+    if not cfg.DISABLE_KRAKEN:
+        spawn_feed(KrakenFeed(symbols, fm.on_price))
+    if cfg.TWELVE_DATA_API_KEY and not cfg.DISABLE_TWELVE_DATA:
+        spawn_feed(TwelveDataPoller(cfg.TWELVE_DATA_API_KEY, symbols, fm.on_price,
+                                    cfg.TWELVE_DATA_DAILY_BUDGET))
+    if cfg.STOCKDATA_API_TOKEN and not cfg.DISABLE_STOCKDATA:
+        spawn_feed(StockDataPoller(cfg.STOCKDATA_API_TOKEN, symbols, fm.on_price,
+                                   cfg.STOCKDATA_DAILY_BUDGET))
     if not cfg.DISABLE_YAHOO_QUOTES:
         spawn_feed(YahooQuotePoller(symbols, fm.on_price))
     if not cfg.DISABLE_EXCHANGERATE:

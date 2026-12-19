@@ -29,7 +29,7 @@ from ensemble.calibration import Calibrator
 from orchestrator.diagnostics import DiagnosticCollector
 from orchestrator.startup_validator import StartupValidator
 from services.apikeys import ApiKeyService
-from services.auth import AuthService
+from services.auth import AuthBackendUnavailable, AuthService
 from services.db import Database
 from services.ratelimit import Decision, RateLimiter, Tier, classify, client_ip
 
@@ -169,7 +169,15 @@ async def dashboard_auth(request: Request, call_next):
     identity: str | None = None
     if auth.requires_credentials(request.method, path):
         # Credential checks can hit Mongo (sync driver): keep them off the loop.
-        identity = await asyncio.to_thread(auth.authenticate, request.headers)
+        try:
+            identity = await asyncio.to_thread(auth.authenticate, request.headers)
+        except AuthBackendUnavailable:
+            # Not a logout: the session store is down. 503 tells the client to
+            # keep its login and retry; 401 would wipe it.
+            log.warning("session store unavailable", extra={"path": path})
+            return JSONResponse(status_code=503, headers={"retry-after": "5"},
+                                content={"error": "auth backend unavailable", "retryable": True,
+                                         "requestId": getattr(request.state, "request_id", None)})
         if identity is None:
             log.info("unauthenticated request rejected",
                      extra={"path": path, "method": request.method,

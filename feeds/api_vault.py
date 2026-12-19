@@ -84,7 +84,7 @@ CATALOG: list[dict[str, Any]] = [
     # Candidates — researched, not yet integrated:
     {"id": "twelve-data", "name": "Twelve Data", "category": "prices",
      "url": "https://api.twelvedata.com", "auth": "api_key", "priority": 34,
-     "envKey": "TWELVE_DATA_API_KEY", "integrated": False, "note": "800 req/day free; forex+stocks+crypto"},
+     "envKey": "TWELVE_DATA_API_KEY", "integrated": True, "note": "800 req/day free; forex+stocks+crypto"},
     {"id": "tiingo", "name": "Tiingo", "category": "prices-news",
      "url": "https://api.tiingo.com", "auth": "api_key", "priority": 32,
      "envKey": "TIINGO_API_KEY", "integrated": False, "note": "1000 req/day free; clean EOD + news"},

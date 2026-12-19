@@ -319,15 +319,20 @@ class Database:
             log.exception("delete_otp failed")
 
     # ------------------------------------------------------------- sessions
-    def save_session(self, token: str, email: str, ttl_days: int = 30) -> None:
+    def save_session(self, token: str, email: str, ttl_days: int = 30) -> bool:
+        """Persist a session. Returns False when it was NOT stored (database
+        disabled, in its retry pause, or the write failed) so the caller never
+        hands out a token that can never validate."""
         db = self._db()
         if db is None:
-            return
+            return False
         try:
             db.sessions.insert_one({"token": token, "email": email,
                                     "createdAt": _now(), "expiresAt": _now() + timedelta(days=ttl_days)})
+            return True
         except Exception:
             log.exception("save_session failed")
+            return False
 
     def get_session(self, token: str) -> dict[str, Any] | None:
         db = self._db()
@@ -338,6 +343,20 @@ class Database:
         except Exception:
             log.exception("get_session failed")
             return None
+
+    def lookup_session(self, token: str) -> tuple[dict[str, Any] | None, bool]:
+        """Like get_session but tells "no such session" apart from "could not
+        ask". Returns ``(row, available)``; ``available`` is False when the
+        database could not answer, so the caller can answer 503 (retry)
+        instead of 401 (you are logged out)."""
+        db = self._db()
+        if db is None:
+            return None, False
+        try:
+            return db.sessions.find_one({"token": token, "expiresAt": {"$gt": _now()}}), True
+        except Exception:
+            log.exception("get_session failed")
+            return None, False
 
     def delete_session(self, token: str) -> None:
         db = self._db()

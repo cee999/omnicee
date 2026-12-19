@@ -40,8 +40,18 @@ class _StubDB:
     def delete_otp(self, email: str) -> None:
         self.otps.pop(email, None)
 
-    def save_session(self, token: str, email: str, ttl_days: int = 30) -> None:
+    session_store_up = True  # flip to False to simulate the session store being unreachable
+
+    def save_session(self, token: str, email: str, ttl_days: int = 30) -> bool:
+        if not self.session_store_up:
+            return False
         self.sessions[token] = {"token": token, "email": email, "expiresAt": datetime.now() + timedelta(days=ttl_days)}
+        return True
+
+    def lookup_session(self, token: str) -> tuple[dict | None, bool]:
+        if not self.session_store_up:
+            return None, False
+        return self.get_session(token), True
 
     def get_session(self, token: str) -> dict | None:
         row = self.sessions.get(token)
@@ -193,3 +203,46 @@ def test_rate_limit_memory_is_bounded(monkeypatch):
     service._sweep_rate_logs(later)
     assert not service._last_otp_sent
     assert not service._otp_email_log and not service._otp_ip_log
+
+
+# ---- regression: "log in, then bounce straight back to the login page" -------
+
+def _code(calls):
+    return calls[0][0]["json"]["textContent"].split("code is ")[1][:6]
+
+
+def test_verify_never_hands_out_a_token_that_was_not_stored(monkeypatch):
+    """If the session cannot be persisted, verify must fail (503), keep the code
+    usable for a retry, and issue no token."""
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    code = _code(calls)
+    service.db.session_store_up = False
+    out = service.verify_otp("desk@example.com", code)
+    assert out["ok"] is False and out["status"] == 503 and "token" not in out
+    service.db.session_store_up = True
+    assert service.verify_otp("desk@example.com", code)["ok"] is True  # code was not burned
+
+
+def test_store_outage_is_unavailable_not_invalid(monkeypatch):
+    """A database outage must raise (-> HTTP 503), never read as 'logged out'."""
+    import pytest
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    token = service.verify_otp("desk@example.com", _code(calls))["token"]
+    service._session_cache.clear()  # cold cache: a real lookup is required
+    service.db.session_store_up = False
+    with pytest.raises(services_mod.AuthBackendUnavailable):
+        service.session_email(token)
+    assert service.session_email("") is None  # no token is still plain "invalid"
+
+
+def test_recently_verified_session_survives_a_store_outage(monkeypatch):
+    service, calls = _service(monkeypatch, 201)
+    service.request_otp("desk@example.com", "1.2.3.4")
+    token = service.verify_otp("desk@example.com", _code(calls))["token"]
+    assert service.session_email(token) == "desk@example.com"  # primes the cache
+    _fresh_until, email, stale_until = service._session_cache[token]
+    service._session_cache[token] = (0.0, email, stale_until)  # fresh window over, grace left
+    service.db.session_store_up = False
+    assert service.session_email(token) == "desk@example.com"

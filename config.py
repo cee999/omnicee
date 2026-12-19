@@ -147,6 +147,12 @@ class Settings(BaseSettings):
     DISABLE_TREASURY: bool = False
     DISABLE_YAHOO_QUOTES: bool = False
     DISABLE_TRADINGVIEW: bool = False
+    DISABLE_KRAKEN: bool = False
+    DISABLE_TWELVE_DATA: bool = False
+    DISABLE_STOCKDATA: bool = False
+    # Requests/day each keyed provider may use; the pollers space themselves to fit.
+    TWELVE_DATA_DAILY_BUDGET: int = Field(default=700, ge=1)
+    STOCKDATA_DAILY_BUDGET: int = Field(default=90, ge=1)
     DISABLE_BIQUOTE: bool = False
     DISABLE_FRANKFURTER: bool = False
 

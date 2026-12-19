@@ -56,8 +56,16 @@ AUTH_EXEMPT_PATHS = frozenset({
 # worst-case delay before a logout/revocation takes effect.
 SESSION_CACHE_TTL_S = 60.0
 SESSION_CACHE_MAX = 1000
+# If Mongo is down, a session that validated recently is still honoured this
+# long, so a database blip cannot log everybody out.
+SESSION_STALE_GRACE_S = 600.0
 OTP_COOLDOWN_S = 30.0          # minimum gap between codes for one email
 RATE_SWEEP_INTERVAL_S = 300.0  # how often expired rate-limit rows are dropped
+
+
+class AuthBackendUnavailable(Exception):
+    """The session store could not be reached. Distinct from "invalid
+    session": callers answer 503 so the client keeps its login and retries."""
 
 
 def timing_safe_eq(a: str, b: str) -> bool:
@@ -88,8 +96,8 @@ class AuthService:
         self._otp_ip_log: dict[str, list[float]] = {}
         self._last_otp_sent: dict[str, float] = {}
         self._last_sweep = 0.0
-        # token -> (expires_at_monotonic, email)
-        self._session_cache: dict[str, tuple[float, str]] = {}
+        # token -> (fresh_until_monotonic, email, stale_until_monotonic)
+        self._session_cache: dict[str, tuple[float, str, float]] = {}
 
     # ------------------------------------------------------------ app token
     def check_app_token(self, token: str | None) -> bool:
@@ -209,29 +217,41 @@ class AuthService:
         if not timing_safe_eq(row.get("codeHash", ""), self._code_hash(email, code)):
             self.db.increment_otp_attempts(email)
             return {"ok": False, "error": "wrong code", "status": 401}
-        self.db.delete_otp(email)
         token = secrets.token_hex(32)
-        self.db.save_session(token, email)
+        if not self.db.save_session(token, email):
+            # Do NOT burn the OTP or hand out a token that can never validate:
+            # that is exactly the "log in, bounce back to login" loop.
+            return {"ok": False, "error": "sign-in is temporarily unavailable, try again shortly",
+                    "status": 503}
+        self.db.delete_otp(email)
         self.db.upsert_email_user(email)
         return {"ok": True, "token": token, "email": email, "expiresAt": time.time() + 30 * 86400}
 
     def session_email(self, token: str | None) -> str | None:
+        """Email for a valid session, None for an invalid one. Raises
+        AuthBackendUnavailable when the session store cannot answer and there
+        is no recently verified copy to fall back on."""
         if not token:
             return None
         now = time.monotonic()
         hit = self._session_cache.get(token)
         if hit and hit[0] > now:
             return hit[1]
-        row = self.db.get_session(token)
+        row, available = self.db.lookup_session(token)
+        if not available:
+            if hit and hit[2] > now:
+                return hit[1]  # stale-while-error
+            raise AuthBackendUnavailable("session store unavailable")
         email = row.get("email") if row else None
         if email:
             if len(self._session_cache) >= SESSION_CACHE_MAX:
                 self._session_cache = {
-                    t: v for t, v in self._session_cache.items() if v[0] > now
+                    t: v for t, v in self._session_cache.items() if v[2] > now
                 }
                 if len(self._session_cache) >= SESSION_CACHE_MAX:
                     self._session_cache.clear()
-            self._session_cache[token] = (now + SESSION_CACHE_TTL_S, email)
+            self._session_cache[token] = (now + SESSION_CACHE_TTL_S, email,
+                                          now + SESSION_CACHE_TTL_S + SESSION_STALE_GRACE_S)
         else:
             self._session_cache.pop(token, None)
         return email
@@ -290,5 +310,8 @@ class AuthService:
 
     def has_valid_credentials(self, headers: Mapping[str, str]) -> bool:
         """Boolean form of authenticate(). May hit Mongo — call off the loop."""
-        return self.authenticate(headers) is not None
+        try:
+            return self.authenticate(headers) is not None
+        except AuthBackendUnavailable:
+            return False
 

@@ -33,15 +33,24 @@ class RestPoller:
     async def poll(self) -> None:  # pragma: no cover - abstract
         raise NotImplementedError
 
+    MAX_BACKOFF_S = 300.0
+
     async def run(self) -> None:
+        fails = 0
         while True:
+            ok_before = self.stats.last_ok_ms
             try:
                 await self.poll()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 self.stats.mark_error(exc)
-            await asyncio.sleep(self.stats.poll_ms / 1000.0)
+            # A cycle that never marked success is a failure even when poll()
+            # swallowed the per-request errors itself. Hammering a source that
+            # keeps refusing us (403/429) gets the address banned, so slow down.
+            fails = 0 if self.stats.last_ok_ms != ok_before else min(fails + 1, 8)
+            base = self.stats.poll_ms / 1000.0
+            await asyncio.sleep(max(base, min(base * (2 ** fails), self.MAX_BACKOFF_S)) if fails else base)
 
 
 class YahooQuotePoller(RestPoller):

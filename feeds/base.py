@@ -20,6 +20,8 @@ SOURCE_RANK: dict[str, int] = {
     "tradingview": 92,
     "deriv": 70,
     "finnhub": 60,
+    "kraken": 57,
+    "twelvedata": 52,
     "binance": 58,
     "exchangerate": 48,
     "stockdata": 45,
@@ -93,7 +95,11 @@ async def fetch_json(url: str, *, timeout: float = 15.0, headers: dict[str, str]
         else:
             r = await client.get(url)
         if r.status_code >= 400:
-            raise RuntimeError(f"HTTP {r.status_code} from {url}: {r.text[:120]}")
+            # Never log the query string (API keys travel there) or a raw HTML page.
+            body = " ".join(r.text[:200].split())
+            if body.lstrip().lower().startswith(("<!doctype", "<html")):
+                body = "HTML error page (likely blocked or rate-limited)"
+            raise RuntimeError(f"HTTP {r.status_code} from {url.split('?')[0]}: {body[:120]}")
         return r.json()
 
 

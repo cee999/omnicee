@@ -1283,6 +1283,31 @@ async function fetchCalendarFromBrowser() {
   }
 }
 
+/** Ask the server whether the saved session is still valid.
+ *  true = valid, false = definitely invalid/expired, null = could not tell
+ *  (server busy, DB down, offline) -> keep the session and retry later.
+ *  Concurrent callers share one request (the dashboard polls ~20 endpoints). */
+let _confirmInflight = null;
+function confirmSession() {
+  if (_confirmInflight) return _confirmInflight;
+  const token = getSession()?.token;
+  if (!token) return Promise.resolve(false);
+  _confirmInflight = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/me?token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+      if (res.status === 503 || res.status >= 500) return null;
+      if (!res.ok) return null;
+      const j = await res.json();
+      return j?.ok === true ? true : (j?.retryable ? null : false);
+    } catch (_) {
+      return null;
+    } finally {
+      setTimeout(() => { _confirmInflight = null; }, 2000);
+    }
+  })();
+  return _confirmInflight;
+}
+
 async function omniFetch(path, timeoutMs = 12000, options = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
@@ -1295,11 +1320,24 @@ async function omniFetch(path, timeoutMs = 12000, options = {}) {
       cache: 'no-store',
     });
     if (res.status === 401) {
-      // Expired/invalid session must not freeze the desk on "loading" forever.
-      try { setSession(null); } catch (_) {}
-      try { window.dispatchEvent(new CustomEvent('omnicee:auth-required')); } catch (_) {}
-      const err = new Error('AUTH_REQUIRED');
-      err.code = 'AUTH_REQUIRED';
+      // A single 401 is NOT proof the session is dead (a DB blip or a route-level
+      // rejection looked identical and bounced people back to the login page).
+      // Ask the server directly; only a definite "no" signs the user out.
+      const valid = await confirmSession();
+      if (valid === false) {
+        try { setSession(null); } catch (_) {}
+        try { window.dispatchEvent(new CustomEvent('omnicee:auth-required')); } catch (_) {}
+        const err = new Error('AUTH_REQUIRED');
+        err.code = 'AUTH_REQUIRED';
+        throw err;
+      }
+      const err = new Error('503 session check pending, retrying');
+      err.soft = true;
+      throw err;
+    }
+    if (res.status === 503) {
+      const err = new Error('503 service temporarily unavailable');
+      err.soft = true;
       throw err;
     }
     if (!res.ok) throw await errorForResponse(res); // 409/429 stay `soft`, as before

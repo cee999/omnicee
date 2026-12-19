@@ -59,6 +59,15 @@ envVarGroups:
         value: "1089"
       - key: DISABLE_DERIV
         value: "0"
+      # TradingView's scanner returns 403 to cloud IPs; Kraken/Twelve Data/Finnhub replace it.
+      - key: DISABLE_TRADINGVIEW
+        value: "true"
+      - key: DISABLE_KRAKEN
+        value: "false"
+      - key: TWELVE_DATA_DAILY_BUDGET
+        value: "700"
+      - key: STOCKDATA_DAILY_BUDGET
+        value: "90"
 
       # ── MongoDB Atlas ─────────────────────────────────────
       - key: MONGODB_URI
