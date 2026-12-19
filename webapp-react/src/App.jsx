@@ -11,7 +11,9 @@ import {
 } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import './components/login.css';
-import { useIsMobile, useSwipe, cycleIndex } from './lib/mobile.js';
+import MarketTape from './components/terminal/MarketTape.jsx';
+import ChartDesk from './components/terminal/ChartDesk.jsx';
+import './styles/terminal.css';
 import { SystemStatusPanel } from './components/SystemStatusPanel.jsx';
 import { OutcomesSection } from './components/OutcomesSection.jsx';
 import { errorForResponse } from './lib/http.js';
@@ -50,9 +52,7 @@ function loadTheme() {
     const v = localStorage.getItem(THEME_KEY);
     if (v === 'light' || v === 'dark') return v;
   } catch (_) {}
-  try {
-    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches) return 'light';
-  } catch (_) {}
+  // A trading terminal opens dark. Light is an explicit choice, remembered once made.
   return 'dark';
 }
 function saveTheme(t) {
@@ -186,6 +186,13 @@ const FEEDS = [
   { name: 'Deriv',        kind: 'live ticks+OHLC', status: 'unknown' },
 ];
 
+/** Server-side time of the tick (ms). null when the backend did not say. Never the browser's "now":
+ *  stamping receipt time made a frozen price look fresh on every poll. */
+function tickTime(row) {
+  const t = Number(row?.atMs ?? row?.ts ?? row?.timestamp);
+  return Number.isFinite(t) && t > 0 ? t : null;
+}
+
 function fmtPrice(symbol, v) {
   if (v == null || !Number.isFinite(Number(v))) return '-';
   const d = DECIMALS[symbol] ?? 2;
@@ -263,7 +270,7 @@ function ThemeStyle() {
         background: var(--void);
         color-scheme: light;
       }
-      .omni-root .font-display { font-family: 'Newsreader Variable', Georgia, serif; letter-spacing: 0; font-weight: 500; }
+      .omni-root .font-display { font-family: 'Instrument Sans Variable', system-ui, sans-serif; letter-spacing: 0; font-weight: 500; }
       .omni-root .font-mono { font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
       .omni-root .tabular-nums, .omni-root .dk-num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
       /* ui-ux-pro-max: accessible focus + reduced motion + mobile resilience */
@@ -328,10 +335,6 @@ function ThemeStyle() {
       .omni-flash-up { animation: omni-flash-up 0.7s ease-out; }
       .omni-flash-down { animation: omni-flash-down 0.7s ease-out; }
       .omni-tab-active { box-shadow: inset 0 2px 0 var(--emerald); background: var(--panel2); }
-      .omni-ticker-wrap { height: 30px; max-width: 100%; overflow: hidden; flex-shrink: 0; }
-      .omni-ticker-track { animation: omni-ticker 28s linear infinite; width: max-content; }
-      .omni-ticker-wrap:hover .omni-ticker-track,
-      .omni-ticker-wrap:active .omni-ticker-track { animation-play-state: paused; }
       @keyframes omni-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
       .omni-cmd::placeholder { color: var(--textFaint); }
       .omni-row:hover { background: rgba(255,255,255,0.02); }
@@ -392,21 +395,6 @@ function ThemeStyle() {
         user-select: none;
       }
       /* Fluid chart: fills parent, scales with viewport */
-      .omni-chart-shell {
-        display: flex;
-        flex-direction: column;
-        width: 100%;
-        min-width: 0;
-        min-height: 0;
-      }
-      .omni-chart-canvas-wrap {
-        position: relative;
-        width: 100%;
-        min-width: 0;
-        flex: 1 1 auto;
-        min-height: clamp(180px, 36vh, 480px);
-        height: clamp(180px, 36vh, 480px);
-      }
       /* Dense desktop grids → horizontal scroll on narrow viewports so nothing is clipped */
       .omni-table-scroll {
         width: 100%;
@@ -424,10 +412,6 @@ function ThemeStyle() {
         .omni-nav span { font-size: 10px !important; letter-spacing: 0.04em; }
         .omni-chip { font-size: 11px !important; padding: 8px 12px !important; min-height: 44px; gap: 8px; }
         /* Mobile-first: chart must be tall enough to read — was too short (32vh) */
-        .omni-chart-canvas-wrap {
-          min-height: clamp(240px, 48vh, 520px);
-          height: clamp(240px, 48vh, 520px);
-        }
         /* Larger row hit targets on phone */
         .omni-row { min-height: 44px; }
         /* Signal cards alternative (used when we switch layout) */
@@ -478,30 +462,6 @@ function ThemeStyle() {
         .omni-skeleton { animation: none; background: var(--panel2); }
       }
       /* When full chart is open, hide ticker + top bar so symbols/TF are not covered */
-      body.omni-chart-expanded .omni-topbar,
-      body.omni-chart-expanded .omni-ticker-wrap,
-      body.omni-chart-expanded .omni-nav {
-        display: none !important;
-      }
-      .omni-chart-shell.is-expanded {
-        display: flex;
-        flex-direction: column;
-        width: 100%;
-        height: 100%;
-        max-height: 100dvh;
-        z-index: 9999 !important;
-      }
-      .omni-chart-shell.is-expanded .omni-chart-canvas-wrap {
-        flex: 1 1 auto;
-        min-height: 0;
-        height: auto;
-      }
-      .omni-chart-canvas {
-        position: absolute;
-        inset: 0;
-        width: 100%;
-        height: 100%;
-      }
       .omni-home-grid {
         display: grid;
         width: 100%;
@@ -532,232 +492,12 @@ function ThemeStyle() {
         flex-direction: column;
         padding: 0;
       }
-      .omni-charts-grid {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        flex: 1 1 auto;
-        min-height: 0;
-        height: 100%;
-        width: 100%;
-        max-width: 100%;
-        box-sizing: border-box;
-        padding: 6px;
-        padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
-        overflow: hidden;
-      }
-      .omni-charts-toolbar {
-        flex: 0 0 auto;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        padding: 8px 10px;
-        min-height: 48px;
-      }
-      .omni-charts-active {
-        flex: 1 1 auto;
-        min-width: 0;
-        display: flex;
-        flex-wrap: wrap;
-        align-items: baseline;
-        justify-content: center;
-        gap: 4px 10px;
-        text-align: center;
-      }
-      .omni-charts-active-sym {
-        font-family: ui-monospace, monospace;
-        font-size: clamp(13px, 2.8vw, 16px);
-        font-weight: 800;
-        letter-spacing: 0.02em;
-        color: var(--text);
-      }
-      .omni-charts-active-px {
-        font-family: ui-monospace, monospace;
-        font-size: clamp(12px, 2.4vw, 14px);
-        font-weight: 600;
-      }
-      .omni-charts-active-src { display: none !important; }
       .omni-px-bid { color: var(--coral); }
       .omni-px-ask { color: var(--emerald); }
       .omni-px-mid { color: var(--textDim); }
       .omni-px-sep { color: var(--textFaint); margin: 0 2px; }
       .omni-px-wait { color: var(--textFaint); font-weight: 500; }
-      .omni-charts-quote-strip {
-        flex: 0 0 auto;
-        display: flex;
-        gap: 8px;
-        overflow-x: auto;
-        overflow-y: hidden;
-        -webkit-overflow-scrolling: touch;
-        scroll-snap-type: x mandatory;
-        padding: 2px 2px 4px;
-        scrollbar-width: none;
-      }
-      .omni-charts-quote-strip::-webkit-scrollbar { display: none; }
-      .omni-sym-card {
-        flex: 0 0 auto;
-        scroll-snap-align: center;
-        min-width: 96px;
-        min-height: 52px;
-        padding: 8px 10px;
-        border-radius: 12px;
-        text-align: left;
-        border: 1px solid var(--glassBorder);
-        background: var(--panel2);
-        color: var(--text);
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-        cursor: pointer;
-      }
-      .omni-sym-card.is-on {
-        border-color: var(--emerald);
-        box-shadow: 0 0 0 1px var(--emerald);
-      }
-      .omni-sym-card-src { display: none !important; }
-      .omni-sym-card-px {
-        font-family: ui-monospace, monospace;
-        font-size: 11px;
-        margin-top: 2px;
-      }
       /* Chart stage fills remaining height */
-      .omni-charts-stage {
-        flex: 1 1 auto;
-        min-height: 0;
-        position: relative;
-        overflow: hidden;
-        display: flex;
-        flex-direction: column;
-        padding: 0 !important;
-        background: var(--glass);
-        border: 1px solid var(--glassBorder);
-        border-radius: 14px;
-      }
-      .omni-tv-host {
-        flex: 1 1 auto;
-        width: 100%;
-        height: 100%;
-        min-height: 0;
-        position: relative;
-        border-radius: 14px;
-        overflow: hidden;
-      }
-      .omni-tv-host iframe,
-      .omni-tv-host > div,
-      .omni-tv-host .tradingview-widget-container {
-        width: 100% !important;
-        height: 100% !important;
-        min-height: 100% !important;
-      }
-      .omni-chart-hud {
-        position: absolute;
-        left: 8px;
-        bottom: 8px;
-        z-index: 6;
-        max-width: min(280px, calc(100% - 16px));
-        pointer-events: none;
-        background: rgba(15, 23, 42, 0.88);
-        border: 1px solid var(--glassBorder);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
-        border-radius: 12px;
-        padding: 8px 10px;
-        box-shadow: 0 8px 24px rgba(0,0,0,0.25);
-      }
-      .omni-chart-hud-row {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        font-family: ui-monospace, monospace;
-        font-size: 12px;
-      }
-      .omni-chart-hud-act { font-weight: 800; }
-      .omni-chart-hud-score { margin-left: auto; color: var(--gold); font-weight: 700; }
-      .omni-chart-hud-levels,
-      .omni-chart-hud-meta {
-        font-family: ui-monospace, monospace;
-        font-size: 10px;
-        color: var(--textDim);
-        margin-top: 4px;
-      }
-      .omni-chart-hud-meta { color: var(--textFaint); font-size: 9px; }
-      .omni-charts-rail {
-        flex: 0 0 auto;
-        max-height: min(26vh, 220px);
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        padding: 0 !important;
-        overflow: hidden;
-      }
-      .omni-charts-grid.is-rail-collapsed .omni-charts-rail {
-        max-height: none;
-      }
-      .omni-charts-grid.is-rail-collapsed .omni-charts-rail-body {
-        display: none;
-      }
-      .omni-charts-rail-head {
-        flex: 0 0 auto;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding: 8px 10px;
-        min-height: 40px;
-      }
-      .omni-charts-rail-count {
-        font-family: ui-monospace, monospace;
-        font-size: 11px;
-        color: var(--gold);
-      }
-      .omni-charts-rail-body {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow-x: auto;
-        overflow-y: auto;
-        -webkit-overflow-scrolling: touch;
-        display: flex;
-        gap: 8px;
-        padding: 0 8px 8px;
-      }
-      .omni-charts-rail-hint {
-        font-size: 9px;
-        color: var(--textFaint);
-        text-transform: none;
-        letter-spacing: 0;
-        font-weight: 500;
-      }
-      .omni-sym-nav {
-        flex: 0 0 auto;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
-        border: 1px solid var(--glassBorder);
-        background: var(--panel2);
-        color: var(--text);
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-        cursor: pointer;
-      }
-      .omni-sym-nav:active { background: rgba(34, 197, 94, 0.15); color: var(--emerald); }
-      .omni-chart-expand-btn {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        min-height: 44px;
-        min-width: 44px;
-        padding: 0 12px;
-        border-radius: 12px;
-        border: 1px solid var(--glassBorder);
-        background: var(--panel2);
-        color: var(--text);
-        font-size: 12px;
-        flex-shrink: 0;
-        cursor: pointer;
-        -webkit-tap-highlight-color: transparent;
-      }
       .omni-gesture-edge {
         position: absolute;
         top: 0;
@@ -769,86 +509,11 @@ function ThemeStyle() {
       .omni-gesture-edge--left { left: 0; }
       .omni-gesture-edge--right { right: 0; }
       /* Fullscreen expand — every device */
-      .omni-charts-grid.is-chart-expanded {
-        position: fixed !important;
-        inset: 0 !important;
-        z-index: 9999 !important;
-        width: 100vw !important;
-        height: 100dvh !important;
-        max-height: 100dvh !important;
-        margin: 0 !important;
-        padding: max(6px, env(safe-area-inset-top, 6px)) 8px max(6px, env(safe-area-inset-bottom, 6px)) !important;
-        background: var(--void, #0b0f14);
-        display: flex !important;
-        flex-direction: column !important;
-        grid-template-columns: none !important;
-        grid-template-rows: none !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-charts-quote-strip,
-      .omni-charts-grid.is-chart-expanded .omni-charts-rail {
-        display: none !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-charts-stage {
-        flex: 1 1 auto !important;
-        min-height: 0 !important;
-        height: auto !important;
-        border-radius: 10px;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-tv-host {
-        min-height: 0 !important;
-        height: 100% !important;
-      }
-      body.omni-chart-expanded-lock {
-        overflow: hidden !important;
-        touch-action: none;
-      }
       /* Phone / small tablet — tall chart */
       @media (max-width: 899px) {
-        .omni-charts-grid {
-          min-height: 0;
-          height: 100%;
-        }
-        .omni-charts-stage {
-          flex: 1 1 auto;
-          min-height: min(52vh, 480px);
-        }
-        .omni-charts-rail {
-          max-height: min(24vh, 200px);
-        }
       }
       /* Laptop / desktop */
       @media (min-width: 900px) {
-        .omni-charts-grid {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) minmax(240px, 280px);
-          grid-template-rows: auto auto minmax(0, 1fr);
-          gap: 8px;
-          padding: 10px;
-          height: 100%;
-          min-height: 0;
-        }
-        .omni-charts-toolbar { grid-column: 1 / -1; grid-row: 1; }
-        .omni-charts-quote-strip { grid-column: 1 / -1; grid-row: 2; }
-        .omni-charts-stage {
-          grid-column: 1;
-          grid-row: 3;
-          min-height: 0;
-          height: 100%;
-        }
-        .omni-charts-rail {
-          grid-column: 2;
-          grid-row: 3;
-          max-height: none;
-          height: 100%;
-          min-height: 0;
-        }
-        .omni-charts-rail-body {
-          flex-direction: column;
-          overflow-x: hidden;
-          overflow-y: auto;
-          scroll-snap-type: none;
-          flex: 1 1 auto;
-        }
         .omni-sig-card {
           min-width: 0;
           max-width: none;
@@ -856,40 +521,15 @@ function ThemeStyle() {
           min-height: 0;
         }
         .omni-gesture-edge { display: none; }
-        .omni-tv-host { min-height: 0; }
-        .omni-chart-hud { bottom: 12px; max-width: min(340px, calc(100% - 24px)); }
       }
       /* Wide desktop */
       @media (min-width: 1280px) {
-        .omni-charts-grid {
-          grid-template-columns: minmax(0, 1fr) minmax(280px, 320px);
-          gap: 12px;
-          padding: 12px 16px;
-          max-width: 1600px;
-          margin: 0 auto;
-        }
-        .omni-charts-active-sym { font-size: 16px; }
-        .omni-charts-active-px { font-size: 14px; }
       }
       /* Ultra-wide */
       @media (min-width: 1600px) {
-        .omni-charts-grid {
-          max-width: 1800px;
-          grid-template-columns: minmax(0, 1fr) 340px;
-        }
       }
       /* Landscape phone — give chart more width, less rail */
       @media (max-width: 899px) and (orientation: landscape) {
-        .omni-charts-grid {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) minmax(160px, 200px);
-          grid-template-rows: auto minmax(0, 1fr);
-          gap: 6px;
-        }
-        .omni-charts-toolbar { grid-column: 1 / -1; grid-row: 1; }
-        .omni-charts-quote-strip { display: none; }
-        .omni-charts-stage { grid-column: 1; grid-row: 2; min-height: 0; }
-        .omni-charts-rail { grid-column: 2; grid-row: 2; max-height: none; height: 100%; }
       }
 
       .omni-signals-list {
@@ -944,128 +584,6 @@ function ThemeStyle() {
         outline-offset: 2px;
       }
       /* MOBILE-FIRST full chart — overlay above chrome (phone primary) */
-      .omni-charts-grid.is-chart-expanded {
-        position: fixed !important;
-        top: 0 !important;
-        left: 0 !important;
-        right: 0 !important;
-        bottom: 0 !important;
-        z-index: 9999 !important;
-        width: 100vw !important;
-        max-width: 100vw !important;
-        height: 100dvh !important;
-        min-height: 100dvh !important;
-        margin: 0 !important;
-        padding: 0 !important;
-        gap: 0 !important;
-        display: flex !important;
-        flex-direction: column !important;
-        grid-template-columns: none !important;
-        grid-template-rows: none !important;
-        background: var(--void, #0b1220) !important;
-        padding-top: env(safe-area-inset-top, 0px) !important;
-        padding-bottom: env(safe-area-inset-bottom, 0px) !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-charts-quote-strip,
-      .omni-charts-grid.is-chart-expanded .omni-charts-rail {
-        display: none !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-charts-toolbar {
-        flex: 0 0 auto !important;
-        width: 100% !important;
-        border-radius: 0 !important;
-        border: none !important;
-        border-bottom: 1px solid var(--glassBorder) !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-charts-stage {
-        flex: 1 1 auto !important;
-        width: 100% !important;
-        min-height: 0 !important;
-        height: auto !important;
-        border-radius: 0 !important;
-        border: none !important;
-        display: flex !important;
-        flex-direction: column !important;
-      }
-      .omni-charts-grid.is-chart-expanded .omni-tv-host {
-        flex: 1 1 auto !important;
-        min-height: 0 !important;
-        height: 100% !important;
-        border-radius: 0 !important;
-      }
-      .omni-chart-fab {
-        position: absolute;
-        z-index: 20;
-        right: max(12px, env(safe-area-inset-right, 0px));
-        bottom: max(14px, env(safe-area-inset-bottom, 0px));
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 8px;
-        min-height: 48px;
-        min-width: 48px;
-        padding: 12px 16px;
-        border-radius: 999px;
-        border: 1px solid var(--glassBorder);
-        background: rgba(15, 23, 42, 0.92);
-        color: var(--text);
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 700;
-        box-shadow: 0 8px 28px rgba(0,0,0,0.45);
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-        cursor: pointer;
-      }
-      .omni-chart-fab.is-exit {
-        background: rgba(34, 197, 94, 0.95);
-        color: #0b1220;
-        border-color: transparent;
-        bottom: auto;
-        top: max(10px, env(safe-area-inset-top, 0px));
-        right: max(10px, env(safe-area-inset-right, 0px));
-      }
-      .omni-chart-expand-btn {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        font-family: inherit;
-        font-size: 12px;
-        font-weight: 700;
-        padding: 10px 14px;
-        min-height: 44px;
-        min-width: 44px;
-        border-radius: 999px;
-        border: 1px solid var(--glassBorder);
-        background: var(--panel2);
-        color: var(--text);
-        cursor: pointer;
-        flex-shrink: 0;
-        -webkit-tap-highlight-color: transparent;
-        touch-action: manipulation;
-      }
-      .omni-chart-expand-btn:hover {
-        border-color: var(--emerald);
-        color: var(--emerald);
-      }
-      .omni-chart-expand-btn.is-exit {
-        background: rgba(34, 197, 94, 0.18);
-        border-color: var(--emerald);
-        color: var(--emerald);
-      }
-      body.omni-chart-expanded,
-      body.omni-chart-expanded-lock {
-        overflow: hidden !important;
-        touch-action: none;
-        overscroll-behavior: none;
-      }
-      body.omni-chart-expanded .omni-topbar,
-      body.omni-chart-expanded .omni-ticker-wrap,
-      body.omni-chart-expanded .omni-nav {
-        display: none !important;
-        pointer-events: none !important;
-      }
 
       /* ── shell: calm navigation, left rail on desktop ─────────────────── */
       .omni-nav-btn span {
@@ -1087,7 +605,6 @@ function ThemeStyle() {
         }
         .omni-nav-btn { flex: 0 0 auto !important; width: 100%; min-height: 66px !important; border-radius: 12px !important; gap: 6px !important; }
         .omni-nav-btn[aria-current="page"] { border-top-color: transparent !important; box-shadow: inset 3px 0 0 var(--brass); }
-        .omni-ticker-wrap { display: none; }
       }
 
       /* ── older screens: keep their layout, calm the typography ─────────── */
@@ -1369,6 +886,10 @@ async function probeBackend(timeoutMs = 6000) {
 }
 
 // Server auth errors are terse machine strings; show the person what to do next.
+/** Stable identity on purpose: the chart reloads whenever this function changes. */
+const fetchCandles = (symbol, timeframe) =>
+  omniFetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&limit=500`);
+
 const AUTH_ERROR_COPY = [
   [/^cooldown$/i, 'Please wait about 30 seconds before requesting another code.'],
   [/daily limit/i, 'Too many codes requested today for this email. Try again tomorrow.'],
@@ -1748,7 +1269,7 @@ function useLiveFeed(authKey) {
                   bid: Number.isFinite(bid) ? bid : null,
                   ask: Number.isFinite(ask) ? ask : null,
                   source: src,
-                  ts: Date.now(),
+                  ts: tickTime(m),
                 };
               }
             });
@@ -1983,7 +1504,7 @@ function useLiveFeed(authKey) {
             bid: payload.bid != null ? Number(payload.bid) : prev[sym]?.bid ?? null,
             ask: payload.ask != null ? Number(payload.ask) : prev[sym]?.ask ?? null,
             source: src,
-            ts: Date.now(),
+            ts: tickTime(payload),
           },
         }));
         if (payload.change != null) {
@@ -2072,7 +1593,7 @@ function useLiveFeed(authKey) {
             bid: snap.bid != null ? Number(snap.bid) : null,
             ask: snap.ask != null ? Number(snap.ask) : null,
             source: snap.source || 'snapshot',
-            ts: payload.at || Date.now(),
+            ts: tickTime(snap) ?? (Number(payload.at) || null),
           };
         }
         if (Object.keys(nextPrices).length) {
@@ -2210,10 +1731,12 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
   }[mode] || { label: 'Offline', color: 'var(--coral)', pulse: false };
   return (
     <div className="omni-topbar flex items-center gap-2 sm:gap-4 px-2 sm:px-4 py-2.5 border-b shrink-0">
-      <div className="flex items-center gap-2 shrink-0">
-        <div className="w-8 h-8 rounded-lg flex items-center justify-center font-display text-[17px]"
-          style={{ background: 'var(--panel2)', color: 'var(--brass)', border: '1px solid var(--border)' }}>Ω</div>
-        <span className="font-display text-[21px] hidden xs:inline sm:inline" style={{ color: 'var(--text)', letterSpacing: '-0.01em', fontWeight: 600 }}>Omnicee</span>
+      <div className="flex items-center gap-2.5 shrink-0">
+        <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="8" fill="rgba(255,176,46,0.12)" stroke="rgba(255,176,46,0.55)" />
+          <path d="M7 21.5h5.2c-2.4-1.3-3.7-3.4-3.7-5.7 0-3.7 3.1-6.3 7.5-6.3s7.5 2.6 7.5 6.3c0 2.3-1.3 4.4-3.7 5.7H25" fill="none" stroke="#ffb02e" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <span className="font-display text-[19px] omni-hide-xs" style={{ color: 'var(--text)', letterSpacing: '0.02em', fontWeight: 700 }}>OMNICEE</span>
       </div>
       <div className="flex-1 flex items-center gap-2 min-w-0 max-w-full sm:max-w-md omni-hide-xs">
         <Terminal size={14} style={{ color: 'var(--textFaint)' }} />
@@ -2286,57 +1809,6 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
             Sign out
           </button>
         )}
-      </div>
-    </div>
-  );
-}
-
-function TickerTape({ prices, changes, flash, quotes }) {
-  // Smooth continuous strip — duplicate symbols for seamless marquee
-  const syms = [...SYMBOLS, ...SYMBOLS];
-  return (
-    <div className="omni-ticker-wrap border-b overflow-hidden shrink-0" style={{ borderColor: 'var(--border)', background: 'var(--panel)' }}>
-      <div className="omni-ticker-track flex items-center gap-6 px-3 py-1.5 font-mono text-[11px] whitespace-nowrap">
-        {syms.map((sym, i) => {
-          const q = quotes?.[sym];
-          const mid = q?.price ?? prices?.[sym];
-          const bid = q?.bid;
-          const ask = q?.ask;
-          const ch = changes?.[sym];
-          const up = ch == null ? null : ch >= 0;
-          const fl = flash[sym];
-          return (
-            <span key={`${sym}-${i}`} className="inline-flex items-center gap-2 shrink-0"
-              style={{
-                color: 'var(--text)',
-                background: fl === 'up' ? 'rgba(31,227,168,0.12)' : fl === 'down' ? 'rgba(255,84,112,0.12)' : 'transparent',
-                borderRadius: 4,
-                padding: '1px 6px',
-                transition: 'background 0.15s',
-              }}>
-              <span style={{ color: 'var(--textFaint)' }}>{typeof symLabel === 'function' ? symLabel(sym) : sym}</span>
-              {bid != null && ask != null ? (
-                <>
-                  <span style={{ color: 'var(--coral)' }}>{fmtPrice(sym, bid)}</span>
-                  <span style={{ color: 'var(--textFaint)' }}>/</span>
-                  <span style={{ color: 'var(--emerald)' }}>{fmtPrice(sym, ask)}</span>
-                </>
-              ) : mid != null ? (
-                <span style={{ color: 'var(--text)' }}>{fmtPrice(sym, mid)}</span>
-              ) : (
-                <span style={{ color: 'var(--textFaint)' }}>—</span>
-              )}
-              {ch != null && (
-                <span style={{ color: up ? 'var(--emerald)' : 'var(--coral)' }}>{fmtPct(ch)}</span>
-              )}
-              {(q?.source === 'mt5_ea' || q?.source === 'deriv' || q?.source === 'tradingview') && (
-                <span style={{ color: 'var(--gold)', fontSize: 9 }}>
-                  {sourceLabel(q?.source)}
-                </span>
-              )}
-            </span>
-          );
-        })}
       </div>
     </div>
   );
@@ -2538,352 +2010,6 @@ function DeskBriefPanel({ brief, mode }) {
 
 
 /** TradingView advanced chart (real-time when TV data available) */
-const TV_SYMBOL = {
-  XAUUSD: 'OANDA:XAUUSD',
-  EURUSD: 'OANDA:EURUSD',
-  GBPUSD: 'OANDA:GBPUSD',
-  USDJPY: 'OANDA:USDJPY',
-  BTCUSDT: 'BINANCE:BTCUSDT',
-  ETHUSDT: 'BINANCE:ETHUSDT',
-  USOIL: 'TVC:USOIL',
-  UUP: 'AMEX:UUP',
-};
-
-function TradingViewChart({ symbol, className = '', theme = 'dark' }) {
-  const hostRef = useRef(null);
-  useEffect(() => {
-    const host = hostRef.current;
-    if (!host) return undefined;
-    let cancelled = false;
-    const id = `tv_${symbol}_${Math.random().toString(36).slice(2, 8)}`;
-    const tvTheme = theme === 'light' ? 'light' : 'dark';
-
-    const boot = () => {
-      if (cancelled || !window.TradingView || !hostRef.current) return;
-      hostRef.current.innerHTML = '';
-      const box = document.createElement('div');
-      box.id = id;
-      box.style.width = '100%';
-      box.style.height = '100%';
-      hostRef.current.appendChild(box);
-      try {
-        // eslint-disable-next-line no-new
-        new window.TradingView.widget({
-          autosize: true,
-          symbol: TV_SYMBOL[symbol] || symbol,
-          interval: '15',
-          timezone: 'Etc/UTC',
-          theme: tvTheme,
-          style: '1',
-          locale: 'en',
-          toolbar_bg: tvTheme === 'light' ? '#eef2f7' : '#0b1220',
-          enable_publishing: false,
-          hide_top_toolbar: false,
-          hide_legend: false,
-          hide_side_toolbar: typeof window !== 'undefined' && window.innerWidth < 768,
-          allow_symbol_change: false,
-          withdateranges: true,
-          details: false,
-          hotlist: false,
-          calendar: false,
-          studies: ['STD;EMA'],
-          container_id: id,
-        });
-      } catch (e) {
-        console.warn('[TV]', e.message);
-      }
-    };
-
-    const loadScript = () => new Promise((resolve) => {
-      if (window.TradingView) { resolve(); return; }
-      const existing = document.querySelector('script[data-omni-tv]');
-      if (existing) {
-        if (window.TradingView) resolve();
-        else existing.addEventListener('load', () => resolve(), { once: true });
-        return;
-      }
-      const s = document.createElement('script');
-      s.src = 'https://s3.tradingview.com/tv.js';
-      s.async = true;
-      s.dataset.omniTv = '1';
-      s.onload = () => resolve();
-      s.onerror = () => resolve();
-      document.head.appendChild(s);
-    });
-
-    loadScript().then(boot);
-    return () => {
-      cancelled = true;
-      try { if (hostRef.current) hostRef.current.innerHTML = ''; } catch (_) {}
-    };
-  }, [symbol, theme]);
-
-  return <div ref={hostRef} className={`omni-tv-host ${className}`.trim()} />;
-}
-
-/** Charts tab — mobile-first TradingView desk (phone layout is the source of truth) */
-function ChartsTab({ quotes, mode, signals, theme, chartSymbol, onSymbolChange }) {
-  const [localSymbol, setLocalSymbol] = useState(chartSymbol || 'XAUUSD');
-  const [chartExpanded, setChartExpanded] = useState(false);
-  const [railOpen, setRailOpen] = useState(true);
-  const isMobile = useIsMobile();
-  const stripRef = useRef(null);
-  const signalStripRef = useRef(null);
-
-  const active = chartSymbol || localSymbol;
-  const setActive = useCallback((sym) => {
-    setLocalSymbol(sym);
-    onSymbolChange?.(sym);
-  }, [onSymbolChange]);
-
-  const goPrev = useCallback(() => setActive(cycleIndex(SYMBOLS, active, -1)), [active, setActive]);
-  const goNext = useCallback(() => setActive(cycleIndex(SYMBOLS, active, 1)), [active, setActive]);
-
-  useEffect(() => {
-    if (chartSymbol) setLocalSymbol(chartSymbol);
-  }, [chartSymbol]);
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === 'Escape' && chartExpanded) setChartExpanded(false);
-      if (e.key === 'ArrowLeft') goPrev();
-      if (e.key === 'ArrowRight') goNext();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [chartExpanded, goPrev, goNext]);
-  useEffect(() => {
-    document.body.classList.toggle('omni-chart-expanded-lock', chartExpanded);
-    document.body.classList.toggle('omni-chart-expanded', chartExpanded);
-    return () => {
-      document.body.classList.remove('omni-chart-expanded-lock');
-      document.body.classList.remove('omni-chart-expanded');
-    };
-  }, [chartExpanded]);
-
-  // Swipe on toolbar / edge pads: left = next symbol, right = prev
-  const symbolSwipe = useSwipe({
-    onLeft: goNext,
-    onRight: goPrev,
-    threshold: 40,
-    enabled: true,
-  });
-
-  const q = quotes?.[active];
-  const liveSignals = useMemo(
-    () => (signals || [])
-      .filter((s) => s.symbol === active && isFireAction(s.action))
-      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0))
-      .slice(0, 12),
-    [signals, active],
-  );
-  const latest = liveSignals[0];
-  const toggleExpand = () => setChartExpanded((v) => !v);
-
-  // Keep active symbol card in view on the horizontal strip
-  useEffect(() => {
-    const root = stripRef.current;
-    if (!root) return;
-    const el = root.querySelector('.omni-sym-card.is-on');
-    if (el?.scrollIntoView) {
-      el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  }, [active]);
-
-  return (
-    <div className={`omni-charts-grid${chartExpanded ? ' is-chart-expanded' : ''}${railOpen ? '' : ' is-rail-collapsed'}${isMobile ? ' is-mobile' : ''}`}>
-      {/* Row 1: prev / active quote / next / Full — swipeable */}
-      <div
-        className="omni-panel omni-charts-toolbar"
-        {...symbolSwipe}
-        style={{ touchAction: 'pan-y' }}
-      >
-        <button type="button" className="omni-sym-nav" onClick={goPrev} aria-label="Previous symbol">
-          <ChevronLeft size={20} />
-        </button>
-        <div className="omni-charts-active">
-          <div className="omni-charts-active-sym">{symLabel(active)}</div>
-          <div className="omni-charts-active-px">
-            {q?.bid != null && q?.ask != null ? (
-              <>
-                <span className="omni-px-bid">{fmtPrice(active, q.bid)}</span>
-                <span className="omni-px-sep">/</span>
-                <span className="omni-px-ask">{fmtPrice(active, q.ask)}</span>
-              </>
-            ) : q?.price != null ? (
-              <span className="omni-px-mid">{fmtPrice(active, q.price)}</span>
-            ) : (
-              <span className="omni-px-wait">—</span>
-            )}
-          </div>
-          <div className="omni-charts-active-src" />
-        </div>
-        <button type="button" className="omni-sym-nav" onClick={goNext} aria-label="Next symbol">
-          <ChevronRight size={20} />
-        </button>
-        <button
-          type="button"
-          className={`omni-chart-expand-btn${chartExpanded ? ' is-exit' : ''}`}
-          onClick={toggleExpand}
-          aria-pressed={chartExpanded}
-          aria-label={chartExpanded ? 'Exit full chart' : 'Expand chart full screen'}
-        >
-          {chartExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-          <span className="omni-hide-xs">{chartExpanded ? 'Exit' : 'Full'}</span>
-        </button>
-      </div>
-
-      {/* Row 2: symbol cards */}
-      <div
-        ref={stripRef}
-        className="omni-charts-quote-strip"
-        role="tablist"
-        aria-label="Symbols"
-      >
-        {SYMBOLS.map((sym) => {
-          const qq = quotes?.[sym];
-          const bid = qq?.bid ?? qq?.price;
-          const on = active === sym;
-          return (
-            <button
-              key={`cq-${sym}`}
-              type="button"
-              role="tab"
-              aria-selected={on}
-              onClick={() => setActive(sym)}
-              className={`omni-sym-card${on ? ' is-on' : ''}`}
-            >
-              <span className="omni-sym-card-name">{symLabel(sym)}</span>
-              
-              {bid != null ? (
-                <span className="omni-sym-card-px tabular-nums">
-                  {qq?.bid != null && qq?.ask != null ? (
-                    <>
-                      <span className="omni-px-bid">{fmtPrice(sym, qq.bid)}</span>
-                      <span className="omni-px-sep">/</span>
-                      <span className="omni-px-ask">{fmtPrice(sym, qq.ask)}</span>
-                    </>
-                  ) : (
-                    <span className="omni-px-mid">{fmtPrice(sym, bid)}</span>
-                  )}
-                </span>
-              ) : (
-                <span className="omni-sym-card-px omni-px-wait">…</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Row 3: chart + edge gesture pads (do not block TV center) */}
-      <div className="omni-panel omni-charts-stage">
-        <ErrorBoundary key={`tv-${active}-${theme || 'dark'}${chartExpanded ? '-full' : ''}`} label="TradingView">
-          <TradingViewChart symbol={active} theme={theme} />
-        </ErrorBoundary>
-        <div
-          className="omni-gesture-edge omni-gesture-edge--left"
-          {...symbolSwipe}
-          aria-hidden
-        />
-        <div
-          className="omni-gesture-edge omni-gesture-edge--right"
-          {...symbolSwipe}
-          aria-hidden
-        />
-        <button
-          type="button"
-          className={`omni-chart-fab${chartExpanded ? ' is-exit' : ''}`}
-          onClick={toggleExpand}
-          aria-pressed={chartExpanded}
-          aria-label={chartExpanded ? 'Exit full chart' : 'Expand chart full screen'}
-        >
-          {chartExpanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
-          <span className="omni-hide-xs">{chartExpanded ? 'Exit' : 'Full'}</span>
-        </button>
-        {latest && !chartExpanded && (
-          <div className="omni-chart-hud" role="status" aria-live="polite">
-            <div className="omni-chart-hud-row">
-              <span
-                className="omni-chart-hud-act"
-                style={{ color: latest.action === 'BUY' || latest.action === 'LONG' ? 'var(--emerald)' : 'var(--coral)' }}
-              >
-                {latest.action}
-              </span>
-              <span>{symLabel(latest.symbol)}</span>
-              <span style={{ color: 'var(--textDim)' }}>{latest.timeframe}</span>
-              <span className="omni-chart-hud-score">{gradeFor(signalScore(latest))} {signalScore(latest)}</span>
-            </div>
-            <div className="omni-chart-hud-levels">
-              E {fmtPrice(latest.symbol, latest.entry)} · SL {fmtPrice(latest.symbol, latest.stopLoss)} · TP {fmtPrice(latest.symbol, latest.targets?.[0])}
-            </div>
-            <div className="omni-chart-hud-meta">
-              {timeAgo(latest.timestamp)}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Row 4: touch-friendly signal strip */}
-      <div className="omni-panel omni-charts-rail">
-        <button
-          type="button"
-          className="omni-charts-rail-head"
-          onClick={() => setRailOpen((v) => !v)}
-          aria-expanded={railOpen}
-        >
-          <span>Signals · {symLabel(active)}</span>
-          <span className="omni-charts-rail-count">{liveSignals.length}</span>
-          <span className="omni-charts-rail-hint">{''}</span>
-          <ChevronDown size={14} style={{ transform: railOpen ? 'rotate(180deg)' : 'none', marginLeft: 'auto' }} aria-hidden />
-        </button>
-        {railOpen && (
-          <div
-            ref={signalStripRef}
-            className="omni-charts-rail-body omni-scroll omni-signal-strip"
-            aria-label="Signal strip"
-          >
-            {liveSignals.length === 0 ? (
-              <div className="omni-charts-rail-empty">
-                No active signals
-              </div>
-            ) : (
-              liveSignals.map((s, idx) => (
-                <article
-                  key={s.id || `${s.symbol}-${s.timestamp}-${idx}`}
-                  className="omni-sig-card"
-                >
-                  <div className="omni-sig-card-top">
-                    <span
-                      className="omni-sig-pill"
-                      style={{
-                        color: s.action === 'BUY' || s.action === 'LONG' ? 'var(--emerald)' : 'var(--coral)',
-                        background: s.action === 'BUY' || s.action === 'LONG'
-                          ? 'rgba(34,197,94,0.14)'
-                          : 'rgba(248,113,113,0.14)',
-                      }}
-                    >
-                      {s.action}
-                    </span>
-                    <span style={{ color: 'var(--textDim)' }}>{s.timeframe}</span>
-                    <span className="omni-sig-score">{signalScore(s)}</span>
-                  </div>
-                  <div className="omni-sig-card-levels">
-                    <span>E {fmtPrice(s.symbol, s.entry)}</span>
-                    <span>SL {fmtPrice(s.symbol, s.stopLoss)}</span>
-                    <span>TP {fmtPrice(s.symbol, s.targets?.[0])}</span>
-                  </div>
-                  <div className="omni-sig-card-meta">
-                    {timeAgo(s.timestamp)} · {s.gate?.status || 'pending'}
-                  </div>
-                </article>
-              ))
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function DashTab({ prices, quotes, changes, mode, analysisLive, socketLive, cryptoVolAlerts, onOpenChart }) {
   return (
     <div className="p-2 sm:p-3 space-y-3 w-full">
@@ -3839,8 +2965,8 @@ export default function OmniceeDashboard() {
     try {
       document.documentElement.setAttribute('data-theme', theme);
       document.documentElement.style.colorScheme = theme;
-      document.body.style.background = theme === 'light' ? '#eef2f7' : '#0b1220';
-      document.body.style.color = theme === 'light' ? '#0f172a' : '#f1f5f9';
+      document.body.style.background = theme === 'light' ? '#eef1f6' : '#05070c';
+      document.body.style.color = theme === 'light' ? '#0c1424' : '#e8edf5';
     } catch (_) {}
   }, [theme]);
   // Session wiped by omniFetch 401 → drop to LoginGate instead of infinite loading
@@ -3947,7 +3073,11 @@ export default function OmniceeDashboard() {
           Your EA's secret likely doesn't match this deployment's EA_SECRET. Recompile mt5/OmniceeEA.mq5 and re-enter the secret in the EA's Inputs tab in MT5.
         </div>
       )}
-      <TickerTape prices={feed.prices || {}} changes={feed.changes || {}} flash={feed.flash || {}} quotes={feed.quotes || {}} />
+      <MarketTape
+        symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
+        quotes={feed.quotes || {}} prices={feed.prices || {}} changes={feed.changes || {}} flash={feed.flash || {}}
+        now={feed.now || Date.now()} onSelect={openChart}
+      />
       <div className="flex flex-col flex-1 min-h-0" style={{ minHeight: 0 }}>
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
@@ -3960,7 +3090,15 @@ export default function OmniceeDashboard() {
                 onOpenChart={openChart}
               />
             )}
-            {activeTab === 'CHARTS' && <ChartsTab quotes={feed.quotes} mode={feed.mode} signals={feed.signals} theme={theme} chartSymbol={chartSymbol} onSymbolChange={setChartSymbol} />}
+            {activeTab === 'CHARTS' && (
+              <ChartDesk
+                symbols={SYMBOLS} labelOf={symLabel} decimalsOf={(sym) => DECIMALS[sym] ?? 2}
+                fmtPrice={fmtPrice} fmtPct={fmtPct} sourceLabel={sourceLabel}
+                quotes={feed.quotes || {}} prices={feed.prices || {}} changes={feed.changes || {}}
+                signals={feed.signals} theme={theme} now={feed.now || Date.now()}
+                symbol={chartSymbol} onSymbolChange={setChartSymbol} fetchCandles={fetchCandles}
+              />
+            )}
             {activeTab === 'OPPS' && (
               <OpportunitiesTab opportunities={feed.opportunities} mode={feed.mode} onOpenChart={openChart} />
             )}

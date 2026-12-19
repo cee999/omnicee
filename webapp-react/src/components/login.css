@@ -8,10 +8,10 @@
 @media (min-width: 960px) { .lg-story { display: flex; } }
 .lg-brand { display: flex; align-items: center; gap: 12px; }
 .lg-mark { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; background: var(--panel2);
-  border: 1px solid var(--border); color: var(--brass); font-family: 'Newsreader Variable', Georgia, serif; font-size: 22px; }
-.lg-word { font-family: 'Newsreader Variable', Georgia, serif; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
+  border: 1px solid var(--border); color: var(--brass); font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-size: 22px; }
+.lg-word { font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-size: 26px; font-weight: 600; letter-spacing: -0.01em; }
 .lg-pitch { max-width: 31em; }
-.lg-pitch h1 { font-family: 'Newsreader Variable', Georgia, serif; font-weight: 500; font-size: clamp(34px, 3.6vw, 50px);
+.lg-pitch h1 { font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-weight: 500; font-size: clamp(34px, 3.6vw, 50px);
   line-height: 1.08; letter-spacing: -0.015em; margin: 0 0 18px; text-wrap: balance; }
 .lg-pitch p { margin: 0; font-size: 17px; line-height: 1.55; color: var(--textDim); max-width: 34em; }
 
@@ -29,7 +29,7 @@
 
 .lg-formwrap { display: grid; place-items: center; padding: 28px 20px; position: relative; }
 .lg-card { width: 100%; max-width: 400px; }
-.lg-card h2 { font-family: 'Newsreader Variable', Georgia, serif; font-weight: 500; font-size: 34px; letter-spacing: -0.01em; margin: 0 0 8px; }
+.lg-card h2 { font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-weight: 500; font-size: 34px; letter-spacing: -0.01em; margin: 0 0 8px; }
 .lg-lede { margin: 0 0 26px; font-size: 15px; line-height: 1.55; color: var(--textDim); }
 .lg-mobilebrand { display: flex; align-items: center; gap: 12px; margin-bottom: 30px; }
 @media (min-width: 960px) { .lg-mobilebrand { display: none; } }
