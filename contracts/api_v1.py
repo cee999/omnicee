@@ -144,6 +144,36 @@ class StatusResponse(_Model):
     max_price_age_ms: int
 
 
+class SymbolVerdict(_Model):
+    """The engine's latest one-line answer for a symbol. Always present for every
+    configured symbol: ``NO_DATA`` and ``ERROR`` are answers, not omissions."""
+
+    symbol: str
+    status: Literal["SIGNAL", "LIVE", "WAIT", "NO_DATA", "ERROR"]
+    lean: Literal["LONG", "SHORT", "NEUTRAL"]
+    lean_strength: str = Field(description="strong / moderate / weak / faint / none / unknown, "
+                                           "relative to the score needed. A lean is not a prediction.")
+    score: float | None = None
+    score_needed: float | None = None
+    score_gap: float | None = None
+    agreement: float | None = None
+    agreement_needed: float | None = None
+    regime: str | None = None
+    missing: list[str] = Field(default_factory=list,
+                               description="What is in the way of a trade, as the engine states it.")
+    headline: str
+    at: int | None = Field(default=None, description="When the analysis was made, unix ms.")
+    age_ms: int | None = Field(default=None, description="How old the answer is now. Judge freshness by this.")
+
+
+class VerdictsResponse(_Model):
+    api_version: Literal["v1"] = API_VERSION
+    generated_at: int
+    engine_running: bool | None = None
+    count: int
+    verdicts: list[SymbolVerdict]
+
+
 class ApiKeyCreated(_Model):
     key_id: str
     name: str

@@ -125,6 +125,8 @@ services:
     # Free tier: 512 MB RAM, spins down after ~15 min idle. Measured
     # dependency footprint is ~225 MB (see requirements.txt), leaving
     # headroom for the asyncio engine. Upgrade to `starter` when going live.
+    # Free instances sleep after ~15 min idle, so the feeds and engine stop: not 24/7.
+    # For always-on, change to `plan: starter` (paid; needs a card on the Render account).
     plan: free
     region: singapore   # Binance/Deriv WS reachable from here (US IPs get 451)
     # Build: install Python deps, then build the React dashboard.

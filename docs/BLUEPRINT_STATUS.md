@@ -206,3 +206,18 @@ Not guaranteed (be upfront with a buyer):
   therefore shows up here as well as in the feed health.
 * After deploy, POST one real tick batch and confirm `accepted` > 0, then `/api/market` shows
   `source: mt5_ea`. Not observed against a live terminal from the build environment.
+
+
+## Added in feat/backtest-outcomes-verdicts
+- **Backtest** (`backtest/`): replays the pipeline on historical bars with costs, next-bar fills and a
+  stop-wins tie rule; reports R-multiples, an unseen-data split and a bootstrap range. Not yet run on real
+  data (no market data was reachable from the build environment). Covers the pipeline and score threshold,
+  not the later engine layers.
+- **Automatic outcomes**: a live signal that reaches its own stop (-1R) or target (its reward-to-risk) is
+  recorded once as a closed trade (`source: "auto"`), feeding calibration, the loss-streak gate and the
+  circuit breaker. Fills, spread and slippage are not modelled; failed saves are retried while the process runs.
+- **Verdicts**: every configured symbol gets a lean / gap / what-is-missing answer each cycle
+  (`/api/verdicts`, `/api/v1/verdicts`, and the dashboard's opportunity text).
+- **Bug fixed**: the desk score was `50 + raw*50`, so a SHORT scored at most 50 and could never pass the
+  75 score gate; it is now conviction (`50 + |raw|*50`). Live behaviour changes: SHORTs can now be approved.
+- Render plan left at `free` (always-on needs `starter`; comment added in `render.yaml`).

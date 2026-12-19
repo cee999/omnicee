@@ -529,6 +529,15 @@ async def engine_status(request: Request) -> dict[str, Any]:
     return {"ok": True, **engine.status()}
 
 
+@router.get("/verdicts")
+async def verdicts(request: Request) -> dict[str, Any]:
+    """Latest one-line answer per symbol (signal / WAIT with lean and what is missing / no data / error)."""
+    engine = _engine(request)
+    if engine is None:
+        return {"ok": False, "verdicts": {}, "reason": "DISABLE_ENGINE=1"}
+    return {"ok": True, "verdicts": dict(engine.verdicts)}
+
+
 @router.get("/stats")
 async def stats(request: Request) -> dict[str, Any]:
     db = _db(request)

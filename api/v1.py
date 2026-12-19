@@ -23,7 +23,10 @@ from contracts.api_v1 import (
     QuoteStatus,
     SignalsResponse,
     StatusResponse,
+    SymbolVerdict,
+    VerdictsResponse,
 )
+from orchestrator.verdict import no_data_verdict
 from services.apikeys import ApiKeyService, Verdict
 from services.ratelimit import RateLimiter
 from services.v1_mapper import map_quote, map_signal
@@ -162,3 +165,27 @@ async def status(request: Request) -> StatusResponse:
         symbols_total=len(cfg.symbols), symbols_live=live,
         symbols_stale_unexplained=unexplained,
         max_price_age_ms=cfg.MAX_PRICE_AGE_MS)
+
+
+@router.get("/verdicts", response_model=VerdictsResponse, response_model_by_alias=True)
+async def verdicts(request: Request) -> VerdictsResponse:
+    """The engine's latest answer for every configured symbol: a signal, a WAIT that says
+    which way it leans and what is missing, or an explicit NO_DATA / ERROR. Never empty
+    for a configured symbol. Use ``ageMs`` to judge freshness."""
+    cfg: Settings = request.app.state.settings
+    engine = getattr(request.app.state, "engine", None)
+    now = int(time.time() * 1000)
+    known: dict[str, Any] = dict(getattr(engine, "verdicts", {}) or {})
+    out = []
+    for sym in cfg.symbols:
+        v = known.get(sym) or no_data_verdict(sym, "the engine has not analysed this symbol yet")
+        at = v.get("at")
+        out.append(SymbolVerdict(
+            symbol=sym, status=v["status"], lean=v["lean"], lean_strength=v["leanStrength"],
+            score=v.get("score"), score_needed=v.get("scoreNeeded"), score_gap=v.get("scoreGap"),
+            agreement=v.get("agreement"), agreement_needed=v.get("agreementNeeded"),
+            regime=v.get("regime"), missing=list(v.get("missing") or []), headline=v["headline"],
+            at=at, age_ms=max(0, now - int(at)) if isinstance(at, int | float) else None))
+    return VerdictsResponse(generated_at=now,
+                            engine_running=bool(engine._running) if engine is not None else None,
+                            count=len(out), verdicts=out)

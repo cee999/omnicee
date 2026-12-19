@@ -20,7 +20,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
-__all__ = ["ActiveSignal", "SignalLifecycle", "active_from_doc"]
+__all__ = ["ActiveSignal", "Settlement", "SignalLifecycle", "active_from_doc"]
 
 _DIRECTION = {"LONG": "LONG", "BUY": "LONG", "SHORT": "SHORT", "SELL": "SHORT"}
 
@@ -34,6 +34,23 @@ class ActiveSignal:
     target: float | None
     emitted_ms: int
     risk_pct: float | None = None  # % of balance the signal risked; None if unknown (older signals)
+    entry: float | None = None     # the signal's entry; None when unknown (older signals)
+
+
+@dataclass(frozen=True, slots=True)
+class Settlement:
+    """A live signal whose own stop or target was reached, and what that was worth.
+
+    ``r`` is the result in units of the signal's risk: a stop is exactly -1R, a
+    target is the signal's reward-to-risk. ``None`` when the entry was not
+    recorded, because the reward cannot then be worked out and must not be guessed.
+    Fills, spread and slippage are not modelled: this is the signal's levels, not a
+    broker statement.
+    """
+
+    signal: ActiveSignal
+    outcome: str              # "WIN" | "LOSS"
+    r: float | None
 
 
 def _number(value: Any) -> float | None:
@@ -59,8 +76,10 @@ def active_from_doc(doc: dict[str, Any]) -> ActiveSignal | None:
     targets = doc.get("targets") or []
     target = _number(targets[0].get("price")) if targets and isinstance(targets[0], dict) else None
     risk = _number(doc.get("riskPct"))
+    entry = _number((doc.get("entry") or {}).get("midPoint"))
     return ActiveSignal(signal_id, symbol, direction, stop, target, int(emitted),
-                        risk if risk is not None and risk > 0 else None)
+                        risk if risk is not None and risk > 0 else None,
+                        entry if entry is not None and entry > 0 else None)
 
 
 class SignalLifecycle:
@@ -90,6 +109,38 @@ class SignalLifecycle:
             current = self._active.get(sig.symbol)
             if current is None or sig.emitted_ms > current.emitted_ms:
                 self._active[sig.symbol] = sig
+
+    def settle(self, symbol: str, *, now_ms: int, price: float,
+               bars: Iterable[tuple[int, float, float]],
+               recorded_ids: set[str]) -> Settlement | None:
+        """If the symbol's live signal has reached its stop or target, remove it and say which.
+
+        Only a level being reached settles a signal. Expiry, a recorded outcome or
+        being superseded are not trade results, so they return ``None`` and leave the
+        normal ``live_signal`` rules to drop the signal. When the stop and the target
+        both fall inside the bars seen since emission the order is unknowable from
+        highs and lows, so it is scored as the loss.
+        """
+        live = self._active.get(symbol)
+        if live is None or live.signal_id in recorded_ids or now_ms - live.emitted_ms > self.max_age_ms:
+            return None
+        high = low = price
+        for opened, bar_high, bar_low in bars:
+            if opened > live.emitted_ms:
+                high, low = max(high, bar_high), min(low, bar_low)
+        if live.direction == "LONG":
+            hit_stop, hit_target = low <= live.stop, live.target is not None and high >= live.target
+        else:
+            hit_stop, hit_target = high >= live.stop, live.target is not None and low <= live.target
+        if not (hit_stop or hit_target):
+            return None
+        del self._active[symbol]
+        if hit_stop:
+            return Settlement(live, "LOSS", -1.0)
+        r = None
+        if live.entry is not None and live.target is not None and live.entry != live.stop:
+            r = round(abs(live.target - live.entry) / abs(live.entry - live.stop), 3)
+        return Settlement(live, "WIN", r)
 
     def live_signal(self, symbol: str, *, now_ms: int, price: float,
                     bars: Iterable[tuple[int, float, float]],

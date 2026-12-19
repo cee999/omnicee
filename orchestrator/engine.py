@@ -55,7 +55,8 @@ from services.bus import EventBus
 from services.db import Database
 
 from .audit import AuditTrail
-from .lifecycle import ActiveSignal, SignalLifecycle, active_from_doc
+from .lifecycle import ActiveSignal, Settlement, SignalLifecycle, active_from_doc
+from .verdict import build_verdict, error_verdict, no_data_verdict
 
 log = logging.getLogger(__name__)
 
@@ -178,6 +179,9 @@ class Orchestrator:
         # Live signals, so a setup that keeps passing every gate is announced once.
         self.lifecycle = SignalLifecycle(int(settings.SIGNAL_MAX_ACTIVE_HOURS * 3_600_000))
         self._lifecycle_seeded = False
+        # The latest one-line answer per symbol; every configured symbol gets one each cycle.
+        self.verdicts: dict[str, dict[str, Any]] = {}
+        self._pending_outcomes: list[dict[str, Any]] = []  # auto outcomes the store refused, retried
         # Latest MT5 EA account sync (balance/equity) — makes gates and sizing
         # run on the real account. None until the EA pushes /api/ea/balance.
         self.account_state: dict[str, Any] | None = None
@@ -288,9 +292,14 @@ class Orchestrator:
             await self._refresh_learning()
         except Exception:
             log.exception("learning refresh failed; keeping the previous outcomes and calibration")
+        try:
+            await self._flush_pending_outcomes()
+        except Exception:
+            log.exception("retrying unsaved outcomes failed; will try next cycle")
         outcomes = {"analyzed": 0, "signaled": 0, "repeated": 0, "waited": 0, "errors": 0}
         rows = self.fm.resolved_market_rows()
         if not rows:
+            self._mark_no_data(self.cfg.symbols, "no live prices have arrived yet")
             await self.bus.emit("engine_telemetry", {"kind": "no_prices", "at": int(time.time() * 1000)})
             return
         try:
@@ -316,7 +325,10 @@ class Orchestrator:
             except Exception as exc:
                 outcomes["errors"] += 1
                 log.exception("analysis failed for %s", sym)
+                self.verdicts[sym] = error_verdict(sym, f"{type(exc).__name__}: {exc}", int(time.time() * 1000))
                 self.audit.record({"kind": "symbol_error", "symbol": sym, "error": str(exc)[:200]})
+        self._mark_no_data([s for s in self.cfg.symbols if s not in {r["symbol"] for r in rows}],
+                           "no live price for this symbol")
         self.ranker.prune(self.cfg.symbols)
         self._last_cycle_stats = {**outcomes, "durationMs": round((time.time() - t0) * 1000, 1),
                                   "at": int(time.time() * 1000)}
@@ -366,17 +378,22 @@ class Orchestrator:
 
     @staticmethod
     def _score_from_raw(raw: float) -> float:
-        # raw in [-1, 1] -> desk score in [0, 100], 50 = neutral
-        return float(np.clip(50.0 + raw * 50.0, 0.0, 100.0))
+        # raw in [-1, 1] -> desk score in [0, 100], 50 = no conviction. It is the STRENGTH
+        # of the call, not its direction: the gates ask for a score of 75 or more, so a
+        # signed score made a SHORT (negative raw) score at most 50 and never pass. The
+        # calibrator is likewise trained on abs(raw).
+        return float(np.clip(50.0 + abs(raw) * 50.0, 0.0, 100.0))
 
     # -------------------------------------------------------------- symbol
     async def _analyze_symbol(self, symbol: str, news_articles: list[dict[str, Any]]) -> dict[str, Any]:
         snapshot = self._build_snapshot(symbol)
         if snapshot is None:
             self.ranker.update(symbol, action="WAIT", reason="insufficient candles")
+            self._mark_no_data([symbol], "not enough price history yet (needs 60 bars)")
             return {"action": "WAIT", "reason": "insufficient candles"}
         # Drop this symbol's live signal if price has ended it, so it stops counting
         # towards exposure even when no new signal arrives for the symbol.
+        await self._settle_signal(symbol, snapshot)
         self.lifecycle.live_signal(symbol, **self._market_view(snapshot))
 
         # External context (feeds feed the sentiment agent through here)
@@ -587,8 +604,11 @@ class Orchestrator:
             "riskPct": round(effective_risk, 4) if effective_risk > 0 else None,
             "timestamp": int(time.time() * 1000),
         }
+        verdict = build_verdict(sig_doc, min_score=self.cfg.MIN_SIGNAL_SCORE)
+        sig_doc["verdict"] = verdict
+        self.verdicts[symbol] = verdict
         self.ranker.update(symbol, action=final_action, score=round(score, 1),
-                           reason="; ".join((gates.get("failures") or [])[:2]) or None,
+                           reason=verdict["headline"],
                            regime=result.regime.value)
         # Only actionable signals go out on the `signal` channel — WAIT docs
         # are visible in the audit trail and engine telemetry, not as signals.
@@ -598,6 +618,8 @@ class Orchestrator:
                 # The same setup is still live: not a new signal, so nothing is sent,
                 # saved or pushed -- but it is on the audit trail and in the cycle stats.
                 sig_doc["duplicateOf"] = repeat.signal_id
+                sig_doc["verdict"] = self.verdicts[symbol] = build_verdict(
+                    sig_doc, min_score=self.cfg.MIN_SIGNAL_SCORE, standing=True)
                 self.audit.record({"kind": "signal_repeat", "symbol": symbol, "action": final_action,
                                    "activeSignalId": repeat.signal_id, "score": round(score, 1)})
                 return sig_doc
@@ -612,7 +634,7 @@ class Orchestrator:
                 self.lifecycle.register(ActiveSignal(
                     sig_doc["id"], symbol, final_action, float(stop),
                     float(targets[0]["price"]) if targets else None, sig_doc["timestamp"],
-                    sig_doc["riskPct"]))
+                    sig_doc["riskPct"], float(entry) if entry is not None else None))
             self.audit.record({"kind": "signal", "symbol": symbol, "action": final_action,
                                "score": round(score, 1), "gates": gates["status"]})
         else:
@@ -620,6 +642,62 @@ class Orchestrator:
                                "gates": gates["status"],
                                "failures": (gates.get("failures") or [])[:3]})
         return sig_doc
+
+    def _mark_no_data(self, symbols: list[str], reason: str) -> None:
+        """Say so for symbols that could not be analysed, instead of leaving them blank."""
+        now = int(time.time() * 1000)
+        for sym in symbols:
+            self.verdicts[sym] = no_data_verdict(sym, reason, now)
+
+    async def _settle_signal(self, symbol: str, snapshot: MarketSnapshot) -> None:
+        """Record the result of a live signal whose own stop or target price has reached.
+
+        Calibration, the loss-streak gate and the circuit breaker all learn from closed
+        outcomes, and nothing in the product reported any, so they stayed empty. A signal
+        carries its own levels, so the engine can tell when it was right or wrong: a stop
+        is -1R, a target is the signal's reward-to-risk (see ``Settlement``). Spread,
+        slippage and fills are not modelled, so this is the signal's result, not a
+        broker's. Expiry, supersession and repeats are not outcomes and record nothing.
+        """
+        settled: Settlement | None = self.lifecycle.settle(symbol, **self._market_view(snapshot))
+        if settled is None:
+            return
+        sig = settled.signal
+        risk = sig.risk_pct if sig.risk_pct is not None else self.cfg.RISK_PCT_PER_TRADE
+        record: dict[str, Any] = {"signalId": sig.signal_id, "symbol": symbol,
+                                  "outcome": settled.outcome, "source": "auto"}
+        if settled.r is not None:
+            record["pnlR"] = settled.r
+            record["pnlPct"] = round(settled.r * risk, 4)
+        await self._store_outcome(record)
+
+    async def _store_outcome(self, record: dict[str, Any]) -> None:
+        """Save an auto outcome once and let the learners see it. A failed save is kept in
+        memory and retried every cycle (lost only if the process restarts first)."""
+        if self.db:
+            if "rawScore" not in record:
+                stored = await asyncio.to_thread(self.db.get_signal, record["signalId"])
+                if stored is not None:
+                    record["rawScore"] = (stored.get("consensus") or {}).get("rawScore")
+            doc, created = await asyncio.to_thread(self.db.save_outcome, record)
+            if doc is None:
+                if all(r["signalId"] != record["signalId"] for r in self._pending_outcomes):
+                    self._pending_outcomes.append(record)
+                log.error("could not record the auto outcome for %s; will retry", record["signalId"])
+                return
+            if not created:
+                return  # reported first by another client; it already counted
+        else:
+            doc = {**record, "closedAt": datetime.now(UTC)}
+        self._outcomes.insert(0, doc)  # newest first, so the gates see it this cycle
+        self.record_outcome(record["outcome"], record.get("pnlPct", 0.0))
+        self.audit.record({"kind": "outcome_auto", "symbol": record["symbol"], "signalId": record["signalId"],
+                           "outcome": record["outcome"], "pnlR": record.get("pnlR")})
+
+    async def _flush_pending_outcomes(self) -> None:
+        pending, self._pending_outcomes = self._pending_outcomes, []
+        for record in pending:
+            await self._store_outcome(record)
 
     def _market_view(self, snapshot: MarketSnapshot) -> dict[str, Any]:
         """What the lifecycle needs to tell whether a live signal has ended."""

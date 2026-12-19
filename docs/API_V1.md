@@ -69,3 +69,12 @@ Owner-only (requires the owner `x-app-token`; a normal login is not enough):
 Only a SHA-256 of the secret is stored. A key verified in the last 30 s is cached,
 so revocation applies on this instance immediately; on a multi-instance deployment
 allow up to 30 s. Default limit: `RATE_LIMIT_CLIENT_PER_MIN` (300) per key.
+
+
+## `GET /api/v1/verdicts`
+
+The engine's latest one-line answer for **every configured symbol**, so a quiet market is never
+confused with a dead system. `status` is one of `SIGNAL` (just fired), `LIVE` (fired earlier, still
+open), `WAIT` (no trade; `lean`, `leanStrength`, `scoreGap` and `missing` say how far away it is and
+what is in the way), `NO_DATA` (no usable prices) or `ERROR` (the analysis failed: a fault, not a
+WAIT). A lean is the agents' direction, not a prediction. Judge freshness by `ageMs`.
