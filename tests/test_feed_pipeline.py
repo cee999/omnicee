@@ -150,3 +150,12 @@ def test_the_broken_fred_poller_is_gone_and_not_advertised_as_integrated():
     assert not hasattr(rest_pollers, "FredPoller")
     fred = next(v for v in CATALOG if v["id"] == "fred")
     assert fred["integrated"] is False
+
+
+def test_market_rows_carry_server_tick_time(fm):
+    """The UI judges staleness from this; without it a frozen price re-polled every few
+    seconds looks fresh forever."""
+    before = now_ms()
+    feed(fm, ("EURUSD", 1.0851, "mt5_ea"))
+    rows = fm.resolved_market_rows(["EURUSD"])
+    assert rows and rows[0]["atMs"] >= before
