@@ -179,11 +179,18 @@ async def dashboard_auth(request: Request, call_next):
                                 content={"error": "auth backend unavailable", "retryable": True,
                                          "requestId": getattr(request.state, "request_id", None)})
         if identity is None:
-            log.info("unauthenticated request rejected",
-                     extra={"path": path, "method": request.method,
-                            "request_id": getattr(request.state, "request_id", None)})
+            # Say WHY, in the log line itself: "no_credentials" = the browser sent no
+            # token (not logged in / stale page); "invalid_session" = a token was sent but
+            # the server has no live session for it.
+            h = request.headers
+            sent = bool(h.get("x-session-token") or h.get("x-app-token")
+                        or (h.get("authorization") or "").lower().startswith("bearer "))
+            reason = "invalid_session" if sent else "no_credentials"
+            log.warning("401 %s %s reason=%s", request.method, path, reason,
+                        extra={"path": path, "method": request.method, "reason": reason,
+                               "request_id": getattr(request.state, "request_id", None)})
             return JSONResponse(status_code=401, content={
-                "error": "authentication required",
+                "error": "authentication required", "reason": reason,
                 "requestId": getattr(request.state, "request_id", None)})
 
     if tier is Tier.READ or tier is Tier.WRITE:
@@ -242,6 +249,7 @@ async def health(settings: Settings = Depends(get_settings)) -> dict[str, object
         "version": SERVICE_VERSION,
         "env": settings.NODE_ENV,
         "uptimeSec": round(time.time() - _STARTED_AT, 1),
+        "commit": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7] or None,
         "symbols": settings.symbols,
         "timeframes": settings.timeframes,
         "calibration": cal.report.as_dict() if cal else None,

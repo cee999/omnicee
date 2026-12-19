@@ -1714,7 +1714,9 @@ function useLiveFeed(authKey) {
     });
 
   useEffect(() => {
-    if (mode !== 'live') return;
+    // No session yet (login screen): do not poll or open a socket. Every call would be a
+    // guaranteed 401, and late 401s used to wipe the session created a moment later.
+    if (mode !== 'live' || !authKey) return;
     let cancelled = false;
 
     const pullFast = async () => {
@@ -1868,7 +1870,9 @@ function useLiveFeed(authKey) {
      never breaks the existing fallback chain (probe → live/demo, and now
      within live: socket → poll). */
   useEffect(() => {
-    if (mode !== 'live') return;
+    // No session yet (login screen): do not poll or open a socket. Every call would be a
+    // guaranteed 401, and late 401s used to wipe the session created a moment later.
+    if (mode !== 'live' || !authKey) return;
     let socket = null;
     let cancelled = false;
 
