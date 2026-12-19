@@ -1330,6 +1330,24 @@ async function probeBackend(timeoutMs = 6000) {
   }
 }
 
+// Server auth errors are terse machine strings; show the person what to do next.
+const AUTH_ERROR_COPY = [
+  [/^cooldown$/i, 'Please wait about 30 seconds before requesting another code.'],
+  [/daily limit/i, 'Too many codes requested today for this email. Try again tomorrow.'],
+  [/hourly limit/i, 'Too many sign-in attempts from this network. Try again in an hour.'],
+  [/code expired/i, 'That code has expired. Go back and request a new one.'],
+  [/too many attempts/i, 'Too many wrong attempts. Go back and request a new code.'],
+  [/no code requested/i, 'No code is pending for this email. Go back and request one.'],
+  [/wrong code/i, 'That code is not correct. Check the latest email and try again.'],
+  [/invalid email/i, 'Enter a valid email address.'],
+  [/invalid input/i, 'Enter the 6-digit code from your email.'],
+];
+function friendlyAuthError(raw) {
+  const text = String(raw || '');
+  const hit = AUTH_ERROR_COPY.find(([re]) => re.test(text));
+  return hit ? hit[1] : text;
+}
+
 function LoginGate({ onAuthed, theme, onToggleTheme }) {
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
@@ -1363,7 +1381,7 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
         if (/OTP_PEPPER|Email not configured/i.test(raw)) {
           throw new Error('Server email auth is misconfigured (OTP_PEPPER / BREVO_API_KEY). Check Render env vars.');
         }
-        throw new Error(raw);
+        throw new Error(friendlyAuthError(raw));
       }
       setStep('code');
       setMsg(data.devCode ? `Dev code: ${data.devCode}` : 'Code sent — check inbox and spam.');
@@ -1383,7 +1401,7 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
         body: JSON.stringify({ email: email.trim(), code: code.trim() }),
       });
       const data = await r.json().catch(() => ({}));
-      if (!r.ok || !data.ok) throw new Error(data.error || 'Invalid code');
+      if (!r.ok || !data.ok) throw new Error(friendlyAuthError(data.error || 'Invalid code'));
       const sess = { token: data.token, email: data.email, expiresAt: data.expiresAt };
       setSession(sess);
       onAuthed(sess);

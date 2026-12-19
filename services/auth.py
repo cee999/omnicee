@@ -56,10 +56,27 @@ AUTH_EXEMPT_PATHS = frozenset({
 # worst-case delay before a logout/revocation takes effect.
 SESSION_CACHE_TTL_S = 60.0
 SESSION_CACHE_MAX = 1000
+OTP_COOLDOWN_S = 30.0          # minimum gap between codes for one email
+RATE_SWEEP_INTERVAL_S = 300.0  # how often expired rate-limit rows are dropped
 
 
 def timing_safe_eq(a: str, b: str) -> bool:
     return hmac.compare_digest((a or "").encode(), (b or "").encode())
+
+
+def _otp_email_html(code: str) -> str:
+    """Minimal, table-free transactional email. ``code`` is six digits we
+    generated ourselves, so nothing user-supplied is interpolated."""
+    return (
+        '<div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;'
+        'max-width:420px;margin:0 auto;padding:24px;color:#111">'
+        '<h2 style="margin:0 0 12px;font-size:18px">OMNICEE sign-in</h2>'
+        '<p style="margin:0 0 16px;font-size:14px;color:#444">Use this code to finish signing in:</p>'
+        f'<p style="margin:0 0 16px;font-size:32px;font-weight:700;letter-spacing:8px">{code}</p>'
+        '<p style="margin:0;font-size:12px;color:#666">It expires in 10 minutes. If you did not '
+        'request it, you can ignore this email: nobody can sign in without the code.</p>'
+        '</div>'
+    )
 
 
 class AuthService:
@@ -70,6 +87,7 @@ class AuthService:
         self._otp_email_log: dict[str, list[float]] = {}
         self._otp_ip_log: dict[str, list[float]] = {}
         self._last_otp_sent: dict[str, float] = {}
+        self._last_sweep = 0.0
         # token -> (expires_at_monotonic, email)
         self._session_cache: dict[str, tuple[float, str]] = {}
 
@@ -84,13 +102,26 @@ class AuthService:
     def _code_hash(self, email: str, code: str) -> str:
         return hashlib.sha256(f"{email}:{code}:{self.cfg.OTP_PEPPER}".encode()).hexdigest()
 
+    def _sweep_rate_logs(self, now: float) -> None:
+        """Drop expired rate-limit rows so the maps stay bounded under abuse
+        (every distinct email/IP would otherwise live in memory forever)."""
+        if now - self._last_sweep < RATE_SWEEP_INTERVAL_S:
+            return
+        self._last_sweep = now
+        for store, window in ((self._otp_email_log, 86400.0), (self._otp_ip_log, 3600.0)):
+            for key in [k for k, rows in store.items() if not rows or now - rows[-1] >= window]:
+                del store[key]
+        for key in [k for k, t in self._last_otp_sent.items() if now - t >= OTP_COOLDOWN_S]:
+            del self._last_otp_sent[key]
+
     def request_otp(self, email: str, ip: str) -> dict[str, Any]:
         """Send a 6-digit OTP. Returns {ok, message?, error?, devCode?}."""
         email = (email or "").strip().lower()
         if not EMAIL_RE.match(email):
             return {"ok": False, "error": "invalid email"}
         now = time.time()
-        if now - self._last_otp_sent.get(email, 0) < 30:
+        self._sweep_rate_logs(now)
+        if now - self._last_otp_sent.get(email, 0) < OTP_COOLDOWN_S:
             return {"ok": False, "error": "cooldown", "status": 429}
         self._last_otp_sent[email] = now
 
@@ -109,7 +140,12 @@ class AuthService:
             return {"ok": False, "error": "hourly limit reached", "status": 429}
 
         code = str(secrets.randbelow(900000) + 100000)
-        self.db.save_otp(email, self._code_hash(email, code))
+        if not self.db.save_otp(email, self._code_hash(email, code)):
+            # Nothing was stored, so any code we emailed could never verify.
+            # Fail visibly (rule 4/9) and give the user their retry back.
+            self._last_otp_sent.pop(email, None)
+            return {"ok": False, "error": "sign-in is temporarily unavailable, try again shortly",
+                    "status": 503}
         sent_via = self._send_email(email, code)
         if sent_via == "none":
             # Brevo configured but the provider rejected the send. Reporting
@@ -123,8 +159,11 @@ class AuthService:
         return out
 
     def _send_email(self, email: str, code: str) -> str:
-        subject = "OMNICEE sign-in code"
-        text = f"Your OMNICEE code is {code}. It expires in 10 minutes."
+        subject = f"{code} is your OMNICEE sign-in code"
+        text = (f"Your OMNICEE sign-in code is {code}.\n\n"
+                "It expires in 10 minutes. If you did not request it, ignore this email: "
+                "nobody can sign in without the code.")
+        html = _otp_email_html(code)
         if self.cfg.BREVO_API_KEY:
             try:
                 sender = self.cfg.EMAIL_FROM
@@ -135,7 +174,8 @@ class AuthService:
                     "https://api.brevo.com/v3/smtp/email",
                     headers={"api-key": self.cfg.BREVO_API_KEY, "content-type": "application/json"},
                     json={"sender": {"name": sender_name, "email": sender_email},
-                          "to": [{"email": email}], "subject": subject, "textContent": text},
+                          "to": [{"email": email}], "subject": subject,
+                          "htmlContent": html, "textContent": text},
                     timeout=10,
                 )
                 if r.status_code in (200, 201):
