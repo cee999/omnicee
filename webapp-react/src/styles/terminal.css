@@ -167,12 +167,10 @@
 .cd-seg button[aria-pressed='true'] { background: var(--gold); color: var(--inkOnAccent); }
 .cd-canvas { position: relative; flex: 1 1 auto; min-height: 280px; }
 .cd-canvas > .cd-host { position: absolute; inset: 0; }
-.cd-legend { position: absolute; top: 8px; left: 12px; z-index: 3; display: flex; gap: 12px; font: 11.5px var(--mono); color: var(--textDim); pointer-events: none; flex-wrap: wrap; }
-.cd-legend b { color: var(--text); font-weight: 600; }
 .cd-state { position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; gap: 10px; text-align: center; padding: 24px; background: rgba(5, 7, 12, 0.55); }
 .cd-state strong { font-size: 14px; letter-spacing: 0.04em; }
 .cd-state p { margin: 0; color: var(--textDim); font-size: 13px; max-width: 42ch; }
-.cd-btn { justify-self: center; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--borderBright); background: rgba(255, 255, 255, 0.06); color: var(--text); font: 600 12.5px var(--mono); cursor: pointer; }
+.cd-btn { text-decoration: none; display: inline-block; justify-self: center; padding: 7px 14px; border-radius: 9px; border: 1px solid var(--borderBright); background: rgba(255, 255, 255, 0.06); color: var(--text); font: 600 12.5px var(--mono); cursor: pointer; }
 .cd-btn:hover { background: rgba(255, 255, 255, 0.11); }
 .cd-skel { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.05), transparent) 0 0 / 200% 100%; animation: cd-skel 1.4s linear infinite; }
 @keyframes cd-skel { from { background-position: 200% 0; } to { background-position: -200% 0; } }
@@ -196,9 +194,7 @@
 #root .omni-root .omni-nav-btn[aria-current='page'] { background: rgba(255, 176, 46, 0.1) !important; }
 
 @media (max-width: 600px) {
-  .cd-legend { gap: 8px; font-size: 10.5px; right: 64px; }
-  .cd-legend span:nth-child(n + 5) { display: none; }
-  .cd { padding: 8px; gap: 8px; }
+      .cd { padding: 8px; gap: 8px; }
 }
 
 /* ------------------------------------------------------------ phone / installed app */

@@ -885,10 +885,6 @@ async function probeBackend(timeoutMs = 6000) {
 }
 
 // Server auth errors are terse machine strings; show the person what to do next.
-/** Stable identity on purpose: the chart reloads whenever this function changes. */
-const fetchCandles = (symbol, timeframe) =>
-  omniFetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&timeframe=${encodeURIComponent(timeframe)}&limit=500`);
-
 const AUTH_ERROR_COPY = [
   [/^cooldown$/i, 'Please wait about 30 seconds before requesting another code.'],
   [/daily limit/i, 'Too many codes requested today for this email. Try again tomorrow.'],
@@ -2966,7 +2962,7 @@ export default function OmniceeDashboard() {
                 fmtPrice={fmtPrice} fmtPct={fmtPct} sourceLabel={sourceLabel}
                 quotes={feed.quotes || {}} prices={feed.prices || {}} changes={feed.changes || {}}
                 signals={feed.signals} theme={theme} now={feed.now || Date.now()}
-                symbol={chartSymbol} onSymbolChange={setChartSymbol} fetchCandles={fetchCandles}
+                symbol={chartSymbol} onSymbolChange={setChartSymbol}
               />
             )}
             {activeTab === 'OPPS' && (

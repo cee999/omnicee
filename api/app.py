@@ -230,8 +230,10 @@ async def request_context(request: Request, call_next):
     response.headers.setdefault("cross-origin-opener-policy", "same-origin")
     response.headers.setdefault(
         "content-security-policy",
-        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; font-src 'self' data:; connect-src 'self' wss: https:; "
+        # TradingView's embed is the one third party allowed: its loader script and its frames.
+        "default-src 'self'; script-src 'self' https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' wss: https:; "
+        "frame-src https://s.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com https://s3.tradingview.com; "
         "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
     if _IS_PROD:
         response.headers.setdefault("strict-transport-security",

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import LiveChart from './LiveChart.jsx';
 import TradingViewFrame from './TradingViewFrame.jsx';
 import { tickAgeMs, freshnessOf, formatAge } from '../../lib/freshness.js';
 
@@ -17,10 +16,9 @@ function ago(ts, now) {
 
 export default function ChartDesk({
   symbols, labelOf, decimalsOf, fmtPrice, fmtPct, quotes, prices, changes, signals, theme, now,
-  symbol, onSymbolChange, fetchCandles, sourceLabel,
+  symbol, onSymbolChange, sourceLabel,
 }) {
   const [timeframe, setTimeframe] = useState('M15');
-  const [engine, setEngine] = useState('tradingview'); // tradingview | native
   const active = symbols.includes(symbol) ? symbol : symbols[0];
   const quote = quotes?.[active];
   const last = Number.isFinite(Number(quote?.price)) ? Number(quote.price) : (Number.isFinite(prices?.[active]) ? prices[active] : null);
@@ -88,19 +86,8 @@ export default function ChartDesk({
               <button key={t} type="button" aria-pressed={t === timeframe} onClick={() => setTimeframe(t)}>{t}</button>
             ))}
           </div>
-          <div className="cd-seg" role="group" aria-label="Chart engine" style={{ marginLeft: 0 }}>
-            <button type="button" aria-pressed={engine === 'tradingview'} onClick={() => setEngine('tradingview')}>TradingView</button>
-            <button type="button" aria-pressed={engine === 'native'} onClick={() => setEngine('native')}>Omnicee</button>
-          </div>
         </div>
-        {engine === 'native' ? (
-          <LiveChart
-            symbol={active} timeframe={timeframe} quote={quote} now={now} signals={fired} theme={theme}
-            decimals={decimalsOf(active)} fetchCandles={fetchCandles} onOpenFallback={() => setEngine('tradingview')}
-          />
-        ) : (
-          <TradingViewFrame symbol={active} timeframe={timeframe} theme={theme} />
-        )}
+        <TradingViewFrame symbol={active} timeframe={timeframe} theme={theme} />
       </section>
 
       <aside className="cd-side" aria-label="Signals for this market">

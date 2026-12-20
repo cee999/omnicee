@@ -17,25 +17,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="OMNICEE" />
     <meta name="msapplication-TileColor" content="#05070C" />
-    <script>
-      // Kill service workers + omnicee caches on every load so deploys open.
-      (function () {
-        try {
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then(function (regs) {
-              regs.forEach(function (r) { r.unregister(); });
-            }).catch(function () {});
-          }
-          if (window.caches && caches.keys) {
-            caches.keys().then(function (keys) {
-              keys.forEach(function (k) {
-                if (String(k).indexOf('omnicee') !== -1) caches.delete(k);
-              });
-            }).catch(function () {});
-          }
-        } catch (_) {}
-      })();
-    </script>
+    <script src="/sw-cleanup.js"></script>
   </head>
   <body class="bg-void" style="margin:0;background:#05070c;color:#e8edf5">
     <div id="root">
@@ -45,19 +27,7 @@
         <div id="omni-boot-hint" style="color:#64748b;max-width:320px;line-height:1.5;display:none"></div>
       </div>
     </div>
-    <script>
-      // If the JS bundle never mounts (404 / crash), show recovery after 8s.
-      setTimeout(function () {
-        var root = document.getElementById('root');
-        var boot = document.getElementById('omni-boot');
-        if (!boot || !root || root.children.length !== 1 || root.firstElementChild !== boot) return;
-        var hint = document.getElementById('omni-boot-hint');
-        if (hint) {
-          hint.style.display = 'block';
-          hint.innerHTML = 'Shell did not start. Hard-refresh (Ctrl+Shift+R). If it keeps spinning, the deploy may be missing webapp-react/dist — check Render build logs for vite.';
-        }
-      }, 8000);
-    </script>
+    <script src="/boot-watchdog.js"></script>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

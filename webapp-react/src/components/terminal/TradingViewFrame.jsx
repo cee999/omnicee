@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 /** The exact symbols this app already used when TradingView charts were loading for you. */
 export const TV_SYMBOL = {
@@ -32,8 +32,11 @@ function loadTvScript() {
 /** TradingView's own full chart, kept as an alternative to the native chart. */
 export default function TradingViewFrame({ symbol, timeframe, theme }) {
   const hostRef = useRef(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let cancelled = false;
+    setFailed(false);
     const id = `tv_${symbol}_${Math.random().toString(36).slice(2, 8)}`;
     loadTvScript().then(() => {
       const host = hostRef.current;
@@ -54,7 +57,23 @@ export default function TradingViewFrame({ symbol, timeframe, theme }) {
         });
       } catch (e) { console.warn('[TV]', e.message); }
     });
-    return () => { cancelled = true; if (hostRef.current) hostRef.current.innerHTML = ''; };
-  }, [symbol, timeframe, theme]);
-  return <div className="cd-canvas"><div ref={hostRef} className="cd-host" /></div>;
+    // If TradingView never puts its frame on the page, say so instead of leaving a dead box.
+    const watchdog = setTimeout(() => {
+      if (!cancelled && !hostRef.current?.querySelector('iframe')) setFailed(true);
+    }, 15000);
+    return () => { cancelled = true; clearTimeout(watchdog); if (hostRef.current) hostRef.current.innerHTML = ''; };
+  }, [symbol, timeframe, theme, attempt]);
+  return (
+    <div className="cd-canvas">
+      <div ref={hostRef} className="cd-host" />
+      {failed && (
+        <div className="cd-state" role="alert">
+          <strong>CHART DID NOT LOAD</strong>
+          <p>TradingView could not be reached from this device. Check your connection or any ad/tracker blocker, then try again.</p>
+          <button type="button" className="cd-btn" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          <a className="cd-btn" href={`https://www.tradingview.com/chart/?symbol=${encodeURIComponent(TV_SYMBOL[symbol] || symbol)}`} target="_blank" rel="noopener noreferrer">Open on TradingView</a>
+        </div>
+      )}
+    </div>
+  );
 }
