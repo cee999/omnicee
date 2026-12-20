@@ -58,6 +58,7 @@ from contracts.api_requests import (
 from feeds.api_vault import status_report as vault_report
 from feeds.base import supervise
 from feeds.cot import CotFeed, CotReport
+from feeds.history import HistoryBackfill
 from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
 from feeds.myfxbook import MyfxbookFeed
@@ -75,6 +76,7 @@ from feeds.rest_pollers import (
 )
 from feeds.ws_feeds import BinanceFeed, DerivFeed, FinnhubWS
 from orchestrator.engine import Orchestrator
+from scanner.service import ChartScanner
 from services.auth import AuthBackendUnavailable, timing_safe_eq
 
 log = logging.getLogger("omnicee.api.server")
@@ -121,6 +123,33 @@ async def market(request: Request, symbols: str | None = None) -> dict[str, Any]
     rows = fm.resolved_market_rows(want)
     return {"ok": bool(rows), "market": rows, "rows": rows, "count": len(rows), "timestamp": int(time.time() * 1000),
             "note": None if rows else "no live prices yet — feeds warming up"}
+
+
+@router.get("/scanner")
+async def scanner_all(request: Request) -> dict[str, Any]:
+    """Live chart-scanner output: ranked opportunities plus a compact read of every chart."""
+    sc = getattr(request.app.state, "scanner", None)
+    if sc is None:
+        return {"ok": True, "enabled": False, "opportunities": [], "reads": {}}
+    return {**sc.snapshot(), "enabled": True}
+
+
+@router.get("/scanner/{symbol}")
+async def scanner_symbol(request: Request, symbol: str, timeframe: str = "H1") -> dict[str, Any]:
+    """Full read of one chart: levels, reaction odds, forecast band and its open setups."""
+    sc = getattr(request.app.state, "scanner", None)
+    out = sc.detail(symbol.upper(), timeframe) if sc else None
+    if out is None:
+        raise HTTPException(404, "no scan yet for this symbol/timeframe")
+    return out
+
+
+@router.get("/history-status")
+async def history_status(request: Request) -> dict[str, Any]:
+    """What data the models stand on: bars per symbol/timeframe and which provider filled them."""
+    h = getattr(request.app.state, "history", None)
+    return {"enabled": h is not None, "coverage": h.coverage if h else {},
+            "timeframes": h.timeframes if h else [], "symbols": h.symbols if h else []}
 
 
 @router.get("/candles")
@@ -523,6 +552,10 @@ async def desk_brief(request: Request) -> dict[str, Any]:
     return {"ok": True, "session": session, "utcHour": utc_h,
             "topOpportunities": ranked, "nextEvents": events,
             "pricesTracked": len(rows),
+            "chartOpportunities": [
+                {k: o[k] for k in ("headline", "symbol", "timeframe", "direction", "grade", "quality",
+                                   "entry", "stop", "target1", "verdict")}
+                for o in (getattr(getattr(request.app.state, "scanner", None), "opps", None) or [])[:5]],
             "note": None if (ranked or events) else "engine warming up — brief fills in as feeds connect"}
 
 
@@ -693,7 +726,7 @@ async def _socket_bridge(app) -> None:
     """Fan the event bus out to connected Socket.IO clients."""
     bus = app.state.bus
     q = bus.subscribe_queue("market_update", "signal", "engine_telemetry",
-                            "feed_health", "candles_seeded")
+                            "feed_health", "candles_seeded", "scanner_update")
     while True:
         channel, payload = await q.get()
         try:
@@ -819,6 +852,14 @@ async def start_backend(app) -> dict[str, Any]:
     spawn_feed(BinanceFeed(symbols, fm.on_price))
     if cfg.FINNHUB_API_KEY:
         spawn_feed(FinnhubWS(cfg.FINNHUB_API_KEY, symbols, fm.on_price))
+    if not cfg.DISABLE_HISTORY:
+        history = HistoryBackfill(fm, symbols, cfg.timeframes, cfg.TWELVE_DATA_API_KEY)
+        app.state.history = history
+        spawn_feed(history)
+    if not cfg.DISABLE_SCANNER:
+        scanner = ChartScanner(fm, symbols, cfg.timeframes, fm.emit, cfg.SCANNER_INTERVAL_S)
+        app.state.scanner = scanner
+        spawn_feed(scanner)
     if not cfg.DISABLE_KRAKEN:
         spawn_feed(KrakenFeed(symbols, fm.on_price))
     if cfg.TWELVE_DATA_API_KEY and not cfg.DISABLE_TWELVE_DATA:

@@ -148,6 +148,9 @@ class Settings(BaseSettings):
     DISABLE_YAHOO_QUOTES: bool = False
     DISABLE_TRADINGVIEW: bool = False
     DISABLE_KRAKEN: bool = False
+    DISABLE_HISTORY: bool = False
+    DISABLE_SCANNER: bool = False
+    SCANNER_INTERVAL_S: float = Field(default=8.0, ge=2.0)
     DISABLE_TWELVE_DATA: bool = False
     DISABLE_STOCKDATA: bool = False
     # Requests/day each keyed provider may use; the pollers space themselves to fit.

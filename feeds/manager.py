@@ -50,6 +50,28 @@ class CandleStore:
         rows = [by_time[t] for t in sorted(by_time)]
         self.stores.setdefault(symbol, {})[timeframe] = rows[-MAX_CANDLES:]
 
+    def merge(self, symbol: str, timeframe: str, history: list[dict[str, Any]]) -> int:
+        """Fold provider history into the store WITHOUT discarding live ticks.
+
+        Older bars come from history (complete); the newest live bar keeps its live
+        close but adopts history's open and the wider high/low, because a bar that
+        began mid-way (process restart) only saw part of its own ticks.
+        """
+        live = {c["time"]: c for c in self.stores.get(symbol, {}).get(timeframe, [])}
+        newest_live = max(live) if live else None
+        merged: dict[int, dict[str, Any]] = dict(live)
+        for h in history:
+            t = h["time"]
+            cur = live.get(t)
+            if cur is not None and t == newest_live:
+                merged[t] = {**cur, "open": h["open"], "high": max(h["high"], cur["high"]),
+                             "low": min(h["low"], cur["low"]),
+                             "volume": max(h.get("volume", 0.0), cur.get("volume", 0.0))}
+            else:
+                merged[t] = h
+        self.seed(symbol, timeframe, list(merged.values()))
+        return len(self.stores[symbol][timeframe])
+
     def append(self, symbol: str, timeframe: str, candle: dict[str, Any]) -> None:
         if not self._valid(candle):
             return
@@ -174,6 +196,31 @@ class FeedManager:
                          "volume": c.get("volume") or 0.0, "source": source, "isClosed": True})
         self.store.seed(symbol, timeframe, rows)
         await self.emit("candles_seeded", {"symbol": symbol, "timeframe": timeframe, "count": len(rows)})
+
+    async def merge_candles(self, symbol: str, timeframe: str, candles: list[dict[str, Any]], source: str) -> int:
+        """Backfill path: merge history into the store (live bars are preserved)."""
+        rows = [{**c, "source": source, "isClosed": True} for c in candles]
+        n = self.store.merge(symbol, timeframe, rows)
+        self._seed_price_from_history(symbol, rows)
+        await self.emit("candles_seeded", {"symbol": symbol, "timeframe": timeframe, "count": n})
+        return n
+
+    def _seed_price_from_history(self, symbol: str, rows: list[dict[str, Any]]) -> None:
+        """Until a live quote arrives, show the last historical close instead of nothing.
+
+        Marked ``source="history"`` and stamped with the BAR's time (not "now"), so the UI can
+        label it, no live source is ever blocked by it (rank 0), and the cross-source
+        integrity guard never treats it as a fresh reference.
+        """
+        if symbol in self.store.last_prices or not rows:
+            return
+        last = max(rows, key=lambda r: r["time"])
+        prev = [r for r in rows if r["time"] < last["time"]]
+        base = max(prev, key=lambda r: r["time"])["close"] if prev else None
+        self.store.last_prices[symbol] = {
+            "symbol": symbol, "price": last["close"], "bid": None, "ask": None,
+            "change": ((last["close"] - base) / base * 100.0) if base else None,
+            "source": "history", "atMs": last["time"], "ts": last["time"]}
 
     def on_tick(self, symbol: str, price: float, source: str, **kw: Any) -> None:
         """Sync bridge for WS feeds running their own tasks."""

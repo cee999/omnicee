@@ -5,11 +5,12 @@ import {
   ScrollText, ChevronRight, ChevronDown, ChevronLeft,
   TrendingUp, CheckCircle2, XCircle,
   Circle, Zap, Database,
-  Terminal, Newspaper,
+  Terminal, Newspaper, Radar,
   Layers, Target,
   Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download,
 } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
+import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import './components/login.css';
 import { useIsMobile, useSwipe, cycleIndex } from './lib/mobile.js';
 import { SystemStatusPanel } from './components/SystemStatusPanel.jsx';
@@ -2196,6 +2197,7 @@ const TABS = [
   { key: 'NEWS', label: 'News', fkey: 'F5', icon: Newspaper },
   { key: 'ANALYSIS', label: 'Radar', fkey: 'F6', icon: Layers },
   { key: 'MONITOR', label: 'System', fkey: 'F7', icon: Activity },
+  { key: 'SCAN', label: 'Scanner', fkey: 'F8', icon: Radar },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -3808,7 +3810,7 @@ export default function OmniceeDashboard() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
-      if (tab && ['DASH', 'CHARTS', 'SIGNALS', 'ANALYSIS', 'NEWS', 'MONITOR'].includes(tab)) return tab;
+      if (tab && ['DASH', 'CHARTS', 'SCAN', 'SIGNALS', 'ANALYSIS', 'NEWS', 'MONITOR'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -3951,6 +3953,8 @@ export default function OmniceeDashboard() {
       <div className="flex flex-col flex-1 min-h-0" style={{ minHeight: 0 }}>
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
+            {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
+            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} symbols={SYMBOLS} theme={theme} initialSymbol={chartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
