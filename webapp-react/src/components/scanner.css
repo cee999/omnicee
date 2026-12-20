@@ -138,3 +138,6 @@
   .sc-biaschip { width: 168px; } .sc-card:hover { transform: translateY(-1px); } .sc-card { transition: transform .15s; }
 }
 @media (prefers-reduced-motion: reduce) { .sc-live, .sc-toast { animation: none; } .sc-card { transition: none; } }
+
+.sc-news { display: block; font: 600 11px var(--mono, monospace); color: var(--textDim); padding: 3px 0 0; }
+.sc-news.hi { color: var(--gold); }

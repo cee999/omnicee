@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ScanChart from './ScanChart.jsx';
+import { newsRisk } from './NewsTab.jsx';
 import TradingViewFrame from './terminal/TradingViewFrame.jsx';
 import './scanner.css';
 
@@ -221,7 +222,7 @@ function RecordPanel({ record }) {
   );
 }
 
-function MarketCard({ symbol, label, snap, onPick }) {
+function MarketCard({ symbol, label, snap, onPick, risk }) {
   const c = snap?.confluence?.[symbol];
   const reads = snap?.reads?.[symbol] || {};
   return (
@@ -233,6 +234,11 @@ function MarketCard({ symbol, label, snap, onPick }) {
           return <span key={tf} className={`sc-tf sc-t${r?.trend || 'NA'}`}><small>{tf}</small>{r ? (r.trend === 'UP' ? '▲' : r.trend === 'DOWN' ? '▼' : '◆') : '·'}</span>;
         })}
       </span>
+      {risk && risk.total > 0 && (
+        <span className={`sc-news${risk.high > 0 ? ' hi' : ''}`} title={risk.latest?.headline}>
+          {risk.high > 0 ? `⚡ ${risk.high} high-impact headline${risk.high > 1 ? 's' : ''}` : `${risk.total} headline${risk.total > 1 ? 's' : ''}`} · 3h
+        </span>
+      )}
       <span className="sc-mktfoot">
         <span>RSI {reads.H1?.rsi ?? '—'}</span>
         <span>{reads.H1?.lastCandle || '—'}</span>
@@ -256,7 +262,7 @@ function Toast({ o, onOpen, onClose }) {
 }
 
 /* --------------------------------------------------------------------- tab */
-export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp, onSymbolChange, labelOf = (s) => s, now }) {
+export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp, onSymbolChange, labelOf = (s) => s, now, news = [] }) {
   const wide = useMediaQuery('(min-width: 1100px)');
   const chartHeight = useChartHeight(wide);
   const { snap, err } = useScanner(fetcher);
@@ -412,7 +418,7 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
   const marketsPanel = (
     <section className="sc-panel" aria-label="Markets">
       <div className="sc-mkts">
-        {symbols.map((s) => <MarketCard key={s} symbol={s} label={labelOf(s)} snap={snap} onPick={pickMarket} />)}
+        {symbols.map((s) => <MarketCard key={s} symbol={s} label={labelOf(s)} snap={snap} onPick={pickMarket} risk={newsRisk(news, s, now || Date.now())} />)}
       </div>
     </section>
   );

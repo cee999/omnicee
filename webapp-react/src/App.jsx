@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
+import NewsTab, { useNewsWire } from './components/NewsTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
@@ -1707,9 +1708,8 @@ function useLiveFeed(authKey) {
 const TABS = [
   { key: 'DASH', label: 'Home', fkey: 'F1', icon: LayoutDashboard },
   { key: 'SCAN', label: 'Scanner', fkey: 'F2', icon: Radar },
-  { key: 'OPPS', label: 'Opps', fkey: 'F3', icon: Flame },
-  { key: 'SIGNALS', label: 'Signals', fkey: 'F4', icon: Radio },
-  { key: 'NEWS', label: 'News', fkey: 'F5', icon: Newspaper },
+  { key: 'SIGNALS', label: 'Signals', fkey: 'F3', icon: Radio },
+  { key: 'NEWS', label: 'News', fkey: 'F4', icon: Newspaper },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -2062,70 +2062,6 @@ function DashTab({ prices, quotes, changes, mode, analysisLive, socketLive, cryp
   );
 }
 
-/* ── OPPORTUNITIES SCREENER ─────────────────────────────────────────
-   Backend already ranked these (signal-pipeline/opportunity-ranker.js,
-   broadcast + /api/watchlist) — this tab was the missing piece: the
-   frontend fetched /api/watchlist for relativeStrength only and threw
-   the ranked `opportunities` array away. This just displays it. */
-function OpportunitiesTab({ opportunities, mode, onOpenChart }) {
-  const live = mode === 'live';
-  const list = useMemo(() => {
-    const arr = Array.isArray(opportunities) ? opportunities.slice() : [];
-    return arr.sort((a, b) => (b.score || 0) - (a.score || 0));
-  }, [opportunities]);
-
-  if (!live) {
-    return (
-      <div className="p-3 w-full">
-        <div className="omni-panel p-4">
-          <SectionHeader icon={Flame} title="Opportunities" />
-          <WaitingForBackend height={180} label="Connecting…" />
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-3 w-full space-y-3">
-      <SectionHeader icon={Flame} title="Opportunities" sub={`${list.length}`} />
-      {list.length === 0 ? (
-        <div className="omni-panel p-4 font-mono text-[12px]" style={{ color: 'var(--textFaint)' }}>No ranked setups</div>
-      ) : (
-        <div className="omni-opps-list space-y-3">
-          {list.map((o, i) => {
-            const fire = o.fired || isFireAction(o.action);
-            const act = String(o.action || 'WAIT').toUpperCase();
-            const color = act === 'BUY' || act === 'LONG' ? 'var(--emerald)' : act === 'SELL' || act === 'SHORT' ? 'var(--coral)' : 'var(--textDim)';
-            return (
-              <button
-                type="button"
-                key={o.id || `${o.symbol}-${o.timeframe}-${i}`}
-                className="omni-panel omni-opp-card w-full text-left p-4 font-mono"
-                onClick={() => onOpenChart?.(o.symbol)}
-                style={{ borderColor: fire ? 'color-mix(in srgb, var(--emerald) 40%, var(--border))' : undefined }}
-              >
-                <div className="flex items-center gap-3 flex-wrap">
-                  <span className="text-[12px] font-bold" style={{ color }}>{act}</span>
-                  <span className="text-[13px] font-semibold" style={{ color: 'var(--text)' }}>{symLabel(o.symbol)}</span>
-                  <span className="text-[11px]" style={{ color: 'var(--textDim)' }}>{o.timeframe || ''}</span>
-                  <span className="ml-auto text-[13px] font-bold" style={{ color: 'var(--gold)' }}>{o.score != null ? Number(o.score).toFixed(0) : '—'}</span>
-                </div>
-                {(o.entry != null || o.stopLoss != null) && (
-                  <div className="mt-2 text-[11px] flex flex-wrap gap-x-3 gap-y-1" style={{ color: 'var(--textDim)' }}>
-                    {o.entry != null && <span>E {fmtPrice(o.symbol, o.entry)}</span>}
-                    {o.stopLoss != null && <span>SL {fmtPrice(o.symbol, o.stopLoss)}</span>}
-                    {o.targets?.[0] != null && <span>TP {fmtPrice(o.symbol, o.targets[0])}</span>}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, onOpenChart }) {
   const [expanded, setExpanded] = useState(null);
   const [desk, setDesk] = useState('ALL');
@@ -2356,201 +2292,6 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
         </div>
       )}
       <OutcomesSection signals={signals} request={omniFetch} enabled={mode === 'live'} />
-    </div>
-  );
-}
-
-/* ── NEWS ───────────────────────────────────────────────────────────── */
-function NewsTab({ news, mode }) {
-  const live = mode === 'live' && Array.isArray(news);
-  const [cat, setCat] = useState('all');
-  const [selected, setSelected] = useState(null);
-  const CATS = [
-    { id: 'all', label: 'All markets' },
-    { id: 'stocks', label: 'Stocks' },
-    { id: 'forex', label: 'Forex' },
-    { id: 'crypto', label: 'Crypto' },
-    { id: 'macro', label: 'Macro / Fed' },
-    { id: 'gold', label: 'Gold' },
-    { id: 'oil', label: 'Oil' },
-  ];
-  const MARKET_RE = /bitcoin|btc|ethereum|eth|crypto|defi|stablecoin|solana|sec\b|etf|binance|coinbase|forex|fx\b|eurusd|gbpusd|usdjpy|currency|dollar|dxy|fed\b|fomc|ecb|boj|boe|cpi|nfp|inflation|interest rate|treasury|yield|gold|xau|oil|wti|brent|opec|nasdaq|s&p|dow jones|stock market|equities|earnings|shares|wall street|nyse|liquidity|central bank|risk.?on|risk.?off|payroll/i;
-  const NOISE_RE = /celebrity|sports|football|nba|movie|netflix|recipe|horoscope|weather forecast|gossip/i;
-  const CRYPTO_RE = /bitcoin|btc|ethereum|eth|crypto|defi|stablecoin|solana|binance|coinbase|sec\b.*crypto|crypto.*etf/i;
-  const FOREX_RE = /forex|fx\b|eurusd|gbpusd|usdjpy|currency|dxy|dollar index|ecb|boj|boe/i;
-
-  const rankItem = (n) => {
-    const h = `${n.headline || ''} ${n.summary || ''} ${n.category || ''}`;
-    let r = 0;
-    if (CRYPTO_RE.test(h)) r += 10;
-    if (FOREX_RE.test(h)) r += 10;
-    if (/fed\b|fomc|cpi|nfp|inflation/i.test(h)) r += 4;
-    if (/gold|xau|oil|wti/i.test(h)) r += 2;
-    return r;
-  };
-
-  const filtered = !live || !Array.isArray(news) ? null : news
-    .filter(n => {
-      const h = `${n.headline || ''} ${n.summary || ''} ${n.category || ''}`;
-      if (NOISE_RE.test(h)) return false;
-      if (!MARKET_RE.test(h)) return false;
-      if (cat === 'all') return true;
-      const c = (n.category || '').toLowerCase();
-      const t = h.toLowerCase();
-      if (cat === 'stocks') return /nasdaq|s&p|dow|stock|equit|earning|shares|wall street|nyse|etf/.test(t);
-      if (cat === 'crypto') return c === 'crypto' || CRYPTO_RE.test(t);
-      if (cat === 'forex') return c === 'forex' || FOREX_RE.test(t) || /eur|gbp|jpy|dollar/.test(t);
-      if (cat === 'macro') return /fed\b|fomc|ecb|boj|boe|cpi|nfp|inflation|interest rate|treasury|yield|central bank|payroll/.test(t);
-      if (cat === 'gold') return c === 'gold' || /gold|xau|bullion/.test(t);
-      if (cat === 'oil') return c === 'oil' || /oil|opec|wti|brent|crude/.test(t);
-      return true;
-    })
-    .slice()
-    .sort((a, b) => ((b.datetime || 0) - (a.datetime || 0)) || (rankItem(b) - rankItem(a)));
-
-  const items = filtered;
-  const hasBody = (n) => {
-    const s = String(n?.summary || '').trim();
-    return s.length >= 40;
-  };
-
-  const when = (dt) => {
-    if (!dt) return '';
-    const ms = dt < 1e12 ? dt * 1000 : dt;
-    return timeAgo(ms);
-  };
-
-  const openExternal = (url) => {
-    if (!url) return;
-    try {
-      window.open(url, '_blank', 'noopener,noreferrer');
-    } catch (_) {
-      try { window.open(url, '_blank', 'noopener,noreferrer'); } catch (__) {}
-    }
-  };
-
-  if (selected) {
-    const readable = hasBody(selected);
-    return (
-      <div className="p-2 sm:p-3 space-y-3 w-full max-w-[100vw]">
-        <button
-          type="button"
-          onClick={() => setSelected(null)}
-          className="omni-chip font-mono text-[12px] px-3 py-2 rounded min-h-[40px]"
-          style={{ color: 'var(--emerald)', border: '1px solid var(--border)', background: 'var(--panel2)' }}
-        >
-          ← Back to news
-        </button>
-        <div className="omni-panel p-4 space-y-3">
-          {selected.image ? (
-            <img
-              src={selected.image}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              className="w-full rounded object-cover max-h-48"
-              style={{ background: 'var(--panel2)' }}
-              onError={(e) => { e.currentTarget.style.display = 'none'; }}
-            />
-          ) : null}
-          <div className="font-mono text-[10px] uppercase" style={{ color: 'var(--textFaint)' }}>
-            {selected.source || 'Market wire'} · {when(selected.datetime)} ago
-            {selected.category ? ` · ${selected.category}` : ''}
-          </div>
-          <h2 className="text-[18px] font-semibold leading-snug" style={{ color: 'var(--text)' }}>
-            {selected.headline}
-          </h2>
-          <div className="text-[14px] leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--textDim)' }}>
-            {readable
-              ? selected.summary
-              : 'Only a headline is available from this wire — open the source for the full article.'}
-          </div>
-          {selected.url ? (
-            <button
-              type="button"
-              onClick={() => openExternal(selected.url)}
-              className="omni-chip font-mono text-[12px] px-4 py-2.5 rounded min-h-[44px] w-full sm:w-auto"
-              style={{
-                color: readable ? 'var(--textDim)' : 'var(--inkOnAccent)',
-                background: readable ? 'var(--panel)' : 'var(--emerald)',
-                border: '1px solid var(--border)',
-                fontWeight: readable ? 500 : 700,
-              }}
-            >
-              {readable ? 'Open full article on source' : 'Read full article on source →'}
-            </button>
-          ) : (
-            <div className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>
-              No external link provided for this item.
-            </div>
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-2 sm:p-3 space-y-2 sm:space-y-3 w-full max-w-[100vw]">
-      <SectionHeader icon={Newspaper} title="Market news" sub="Crypto & Forex first · in-app, source link if needed" />
-      <div className="flex gap-1 flex-wrap">
-        {CATS.map(c => (
-          <button key={c.id} type="button" onClick={() => setCat(c.id)}
-            className="font-mono text-[10px] px-2.5 py-1.5 rounded uppercase min-h-[32px]"
-            style={{ background: cat === c.id ? 'var(--emerald)' : 'var(--panel2)', color: cat === c.id ? 'var(--inkOnAccent)' : 'var(--textDim)' }}>{c.label}</button>
-        ))}
-      </div>
-
-      {items === null ? (
-        <div className="omni-panel p-4"><WaitingForBackend height={200} /></div>
-      ) : items.length === 0 ? (
-        <div className="omni-panel p-4 font-mono text-[11px]" style={{ color: 'var(--textFaint)' }}>
-          No market-relevant headlines yet for this filter.
-        </div>
-      ) : (
-        <div className="omni-panel overflow-hidden">
-          <div className="space-y-0 max-h-[min(70vh,640px)] overflow-y-auto omni-scroll">
-            {items.map((n, i) => (
-              <button
-                key={i}
-                type="button"
-                onClick={() => setSelected(n)}
-                className="omni-row w-full flex items-start gap-3 px-3 py-3 text-left border-b"
-                style={{ borderColor: 'var(--border)' }}
-              >
-                {n.image ? (
-                  <img src={n.image} alt="" loading="lazy" className="rounded object-cover flex-shrink-0"
-                    style={{ width: 64, height: 48, background: 'var(--panel2)' }}
-                    onError={(e) => { e.currentTarget.style.display = 'none'; }} />
-                ) : (
-                  <div className="flex items-center justify-center rounded flex-shrink-0" style={{ width: 64, height: 48, background: 'var(--panel2)' }}>
-                    <Newspaper size={16} style={{ color: 'var(--textFaint)' }} />
-                  </div>
-                )}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5 mb-0.5 flex-wrap">
-                    {CRYPTO_RE.test(`${n.headline} ${n.category}`) && (
-                      <span className="font-mono text-[9px] px-1.5 py-0.5 rounded" style={{ color: '#f0b429', background: 'rgba(240,180,41,0.12)' }}>CRYPTO</span>
-                    )}
-                    {FOREX_RE.test(`${n.headline} ${n.category}`) && (
-                      <span className="font-mono text-[9px] px-1.5 py-0.5 rounded" style={{ color: '#5ea8ff', background: 'rgba(94,168,255,0.12)' }}>FOREX</span>
-                    )}
-                  </div>
-                  <div className="text-[13px] leading-snug" style={{ color: 'var(--text)' }}>{n.headline}</div>
-                  {n.summary ? (
-                    <div className="text-[11px] mt-1 line-clamp-2" style={{ color: 'var(--textDim)' }}>{n.summary}</div>
-                  ) : (
-                    <div className="text-[10px] mt-1 font-mono" style={{ color: 'var(--textFaint)' }}>Headline only — open source for full story</div>
-                  )}
-                  <div className="font-mono text-[9px] uppercase mt-1" style={{ color: 'var(--textFaint)' }}>
-                    {n.source || 'Wire'} · {when(n.datetime)} ago{n.category ? ` · ${n.category}` : ''}
-                  </div>
-                </div>
-                <ChevronRight size={16} className="shrink-0 mt-1" style={{ color: 'var(--textFaint)' }} />
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -2801,7 +2542,7 @@ export default function OmniceeDashboard() {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
       if (tab === 'CHARTS') return 'SCAN';          // the Charts tab was replaced by the Scanner
-      if (tab && ['DASH', 'OPPS', 'SCAN', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
+      if (tab && ['DASH', 'SCAN', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -2866,6 +2607,8 @@ export default function OmniceeDashboard() {
   // authKey: restart polling and the socket the moment a session exists. Without it both
   // started before login (rejected), then waited for the next 20 s tick / never upgraded to push.
   const feed = useLiveFeed(user?.token || null);
+  // One shared poll for the wire: the News tab reads it, the scanner uses it for event-risk chips.
+  const wire = useNewsWire(omniFetch, { enabled: !!user?.token, everyMs: 60_000 });
 
   // MUST stay above any conditional return — React crashes (blank screen after login)
   // if hook count changes between "logged out" and "logged in" renders.
@@ -2949,7 +2692,7 @@ export default function OmniceeDashboard() {
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
-            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
+            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} news={wire.items} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
@@ -2959,13 +2702,10 @@ export default function OmniceeDashboard() {
                 onOpenChart={openChart}
               />
             )}
-            {activeTab === 'OPPS' && (
-              <OpportunitiesTab opportunities={feed.opportunities} mode={feed.mode} onOpenChart={openChart} />
-            )}
             {activeTab === 'SIGNALS' && (
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
-            {activeTab === 'NEWS' && <NewsTab news={feed.news} mode={feed.mode} />}
+            {activeTab === 'NEWS' && <NewsTab wire={wire} now={feed.now || Date.now()} />}
           </ErrorBoundary>
         </div>
         <div className="omni-hide-xs flex items-center justify-center gap-2 py-0.5 border-t font-mono text-[8px] uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--textFaint)' }}>

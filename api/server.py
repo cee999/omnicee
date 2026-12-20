@@ -63,6 +63,7 @@ from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
 from feeds.myfxbook import MyfxbookFeed
 from feeds.news import fetch_news
+from feeds.newswire import fetch_wire
 from feeds.premium_feeds import KrakenFeed, StockDataPoller, TwelveDataPoller
 from feeds.rest_pollers import (
     AlphaVantageSentiment,
@@ -306,13 +307,27 @@ async def calendar(request: Request, limit: int = 50) -> dict[str, Any]:
 
 
 @router.get("/news")
-async def news(symbol: str | None = None, limit: int = 30) -> dict[str, Any]:
+async def news(symbol: str | None = None, limit: int = 60) -> dict[str, Any]:
+    """Live wire first (many sources, tagged, newest first). Yahoo search fills in only if the wire is empty."""
+    limit = max(1, min(limit, 120))
+    wire: dict[str, Any] = {}
     try:
-        items = await fetch_news(limit=limit, symbol=symbol)
+        wire = await fetch_wire()
     except Exception:
-        log.exception("news fetch failed")
-        items = []
-    return {"ok": True, "news": items, "count": len(items)}
+        log.exception("news wire failed")
+    items = list(wire.get("items") or [])
+    if symbol:
+        want = symbol.upper()
+        items = [i for i in items if want in (i.get("markets") or [])]
+    if not items:
+        try:
+            items = await fetch_news(limit=limit, symbol=symbol)
+        except Exception:
+            log.exception("news fetch failed")
+            items = []
+    return {"ok": True, "news": items[:limit], "count": len(items[:limit]), "asOf": wire.get("asOf"),
+            "sources": wire.get("sources") or {}, "liveSources": wire.get("liveSources", 0),
+            "totalSources": wire.get("totalSources", 0), "stale": bool(wire.get("stale"))}
 
 
 @router.get("/sentiment")
