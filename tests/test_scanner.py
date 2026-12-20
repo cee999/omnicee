@@ -356,14 +356,20 @@ def test_restricted_live_pass_matches_the_full_computation():
 
 
 def test_large_json_is_gzip_compressed_for_mobile_data_plans():
-    """The scanner snapshot is ~120 KB of JSON polled every few seconds; it must travel compressed."""
+    """The scanner snapshot is ~120 KB of JSON polled every few seconds; it must travel compressed.
+
+    Deliberately does NOT run the app's lifespan (no ``with`` block): booting the real app here would
+    start the engine and feeds inside the shared module-level app and leak that state into other tests.
+    """
     from fastapi.testclient import TestClient
+    from starlette.middleware.gzip import GZipMiddleware
 
     import api.app as appmod
 
-    with TestClient(appmod.app) as c:
-        plain = c.get("/openapi.json", headers={"accept-encoding": "identity"})
-        res = c.get("/openapi.json", headers={"accept-encoding": "gzip"})
+    assert any(m.cls is GZipMiddleware for m in appmod.app.user_middleware), "gzip middleware not installed"
+    c = TestClient(appmod.app)
+    plain = c.get("/openapi.json", headers={"accept-encoding": "identity"})
+    res = c.get("/openapi.json", headers={"accept-encoding": "gzip"})
     assert plain.status_code == 200 and len(plain.content) > 4000, "need a large body to prove compression"
     assert res.headers.get("content-encoding") == "gzip"
     assert int(res.headers["content-length"]) < len(plain.content) / 2
