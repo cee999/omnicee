@@ -223,6 +223,9 @@ async def request_context(request: Request, call_next):
         response.headers["x-ratelimit-limit"] = str(rl.limit)
         response.headers["x-ratelimit-remaining"] = str(rl.remaining)
     response.headers["x-response-time-ms"] = f"{(time.perf_counter() - started) * 1000:.1f}"
+    # The app shell must never be served from a browser's heuristic cache, or a deploy is invisible.
+    if request.method == "GET" and request.url.path in ("/", "/index.html", "/sw.js", "/manifest.json", "/manifest.webmanifest"):
+        response.headers["cache-control"] = "no-cache"
     response.headers.setdefault("x-content-type-options", "nosniff")
     response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("x-frame-options", "DENY")
@@ -233,7 +236,7 @@ async def request_context(request: Request, call_next):
         # TradingView's embed is the one third party allowed: its loader script and its frames.
         "default-src 'self'; script-src 'self' https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' wss: https:; "
-        "frame-src https://s.tradingview.com https://www.tradingview.com https://www.tradingview-widget.com https://s3.tradingview.com; "
+        "frame-src https://*.tradingview.com https://*.tradingview-widget.com; "
         "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
     if _IS_PROD:
         response.headers.setdefault("strict-transport-security",

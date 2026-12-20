@@ -1,7 +1,11 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
+// Render exposes the deployed commit at build time; the footer shows it so anyone can tell which build they are on.
+const BUILD = (process.env.RENDER_GIT_COMMIT || 'dev').slice(0, 7);
+
 export default defineConfig({
+  define: { __OMNI_BUILD__: JSON.stringify(BUILD) },
   plugins: [react()],
   server: {
     port: 5173,

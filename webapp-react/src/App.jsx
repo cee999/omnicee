@@ -2975,7 +2975,7 @@ export default function OmniceeDashboard() {
           </ErrorBoundary>
         </div>
         <div className="omni-hide-xs flex items-center justify-center gap-2 py-0.5 border-t font-mono text-[8px] uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--textFaint)' }}>
-          <span>OMNICEE</span><span>·</span><span>Developed by James Yelbert</span>
+          <span>OMNICEE</span><span>·</span><span>Developed by James Yelbert</span><span>·</span><span title="Version of the app running on this device">build {typeof __OMNI_BUILD__ === 'string' ? __OMNI_BUILD__ : 'dev'}</span>
         </div>
         <NavBar active={activeTab} onSelect={setActiveTab} />
       </div>
