@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from config import Settings, get_settings
@@ -110,6 +111,9 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None if _IS_PROD else "/openapi.json",
 )
+# Compress JSON/HTML/JS responses. The scanner snapshot is ~120 KB of JSON polled every few
+# seconds, which is real money on a mobile data plan; gzip makes it roughly a tenth of that.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 
 
 def _rate_limited(request: Request, d: Decision, bucket: str) -> JSONResponse:

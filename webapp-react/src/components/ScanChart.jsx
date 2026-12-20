@@ -20,7 +20,7 @@ function emaSeries(candles, period) {
   return out;
 }
 
-export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, selected, theme, height = 520 }) {
+export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, selected, theme, height = 520, compact = false }) {
   const wrap = useRef(null);
   const api = useRef({});
   const lines = useRef([]);
@@ -39,6 +39,10 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
       rightPriceScale: { borderColor: grid },
       timeScale: { borderColor: grid, timeVisible: true, secondsVisible: false },
       crosshair: { mode: CrosshairMode.Normal },
+      // One finger scrolls the PAGE (not the chart) so the chart never traps a phone user;
+      // two fingers pinch-zoom, and a horizontal drag still pans through history.
+      handleScroll: { vertTouchDrag: false, horzTouchDrag: true, mouseWheel: true, pressedMouseMove: true },
+      handleScale: { pinch: true, mouseWheel: true, axisPressedMouseMove: true },
       autoSize: true,
     });
     const up = css(el, '--emerald', '#56C7A8');
@@ -76,6 +80,9 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
         const rows = j.candles.map((c) => ({ time: sec(c.time), open: c.open, high: c.high, low: c.low, close: c.close }));
         if (first) {
           candlesRef.current = rows;
+          const px = rows[rows.length - 1].close;
+          const precision = px >= 1000 ? 2 : px >= 10 ? 3 : 5;       // gold/BTC 2dp, JPY pairs & ETF 3dp, FX 5dp
+          api.current.candle.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } });
           api.current.candle.setData(rows);
           api.current.chart.timeScale().fitContent();
           first = false;
@@ -115,28 +122,28 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
     const blue = css(el, '--blue', '#7DA6D6');
     const gold = css(el, '--gold', '#E3B04B');
     const read = detail?.read;
-    (read?.supports || []).forEach((l) => add(l.price, up, `S ×${l.touches}`, LineStyle.Dashed));
-    (read?.resistances || []).forEach((l) => add(l.price, dn, `R ×${l.touches}`, LineStyle.Dashed));
+    (read?.supports || []).slice(0, compact ? 2 : 3).forEach((l) => add(l.price, up, `S×${l.touches}`, LineStyle.Dashed));
+    (read?.resistances || []).slice(0, compact ? 2 : 3).forEach((l) => add(l.price, dn, `R×${l.touches}`, LineStyle.Dashed));
     if (read?.forecast) {
-      add(read.forecast.p75, blue, `12-bar p75 · ${Math.round(read.forecast.probUp * 100)}% up`, LineStyle.Dotted);
-      add(read.forecast.p25, blue, '12-bar p25', LineStyle.Dotted);
+      add(read.forecast.p75, blue, compact ? `${Math.round(read.forecast.probUp * 100)}% up` : `12-bar p75 · ${Math.round(read.forecast.probUp * 100)}% up`, LineStyle.Dotted);
+      add(read.forecast.p25, blue, compact ? 'p25' : '12-bar p25', LineStyle.Dotted);
     }
     if (selected && selected.symbol === symbol && selected.timeframe === timeframe) {
-      add(selected.entry, '#ffffff', `ENTRY ${selected.direction}`, LineStyle.Solid, 2);
+      add(selected.entry, '#ffffff', compact ? 'ENTRY' : `ENTRY ${selected.direction}`, LineStyle.Solid, 2);
       add(selected.stop, dn, 'STOP', LineStyle.Solid, 2);
-      add(selected.target1, up, 'T1 1.5R', LineStyle.Solid, 2);
-      add(selected.target2, gold, 'T2 2.5R', LineStyle.Solid, 1);
+      add(selected.target1, up, compact ? 'T1' : 'T1 1.5R', LineStyle.Solid, 2);
+      add(selected.target2, gold, compact ? 'T2' : 'T2 2.5R', LineStyle.Solid, 1);
     }
     const mk = (opps || [])
       .filter((o) => o.symbol === symbol && o.timeframe === timeframe)
       .map((o) => ({
         time: sec(o.triggeredAt), position: o.direction === 'BUY' ? 'belowBar' : 'aboveBar',
         color: o.direction === 'BUY' ? up : dn, shape: o.direction === 'BUY' ? 'arrowUp' : 'arrowDown',
-        text: `${o.grade} ${o.setupLabel}`,
+        text: compact ? o.grade : `${o.grade} ${o.setupLabel}`,
       }))
       .sort((a, b) => a.time - b.time);
     try { candle.setMarkers(mk); } catch (_) { /* markers need existing bars */ }
-  }, [detail, opps, selected, symbol, timeframe, theme]);
+  }, [detail, opps, selected, symbol, timeframe, theme, compact]);
 
   return <div ref={wrap} className="sc-chart" style={{ height }} role="img" aria-label={`${symbol} ${timeframe} chart with scanner overlays`} />;
 }

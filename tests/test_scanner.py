@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import random
 
 import numpy as np
@@ -176,3 +177,193 @@ def test_service_publishes_ranked_opportunities_with_evidence():
     assert emitted and emitted[0][0] == "scanner_update"
     assert sc.detail("XAUUSD", "H1")["read"]["levelReaction"] is not None
     assert sc.detail("XAUUSD", "M5") is None
+
+
+# ------------------------------------------------- advanced detectors (constructed)
+def _mk(closes, spread=0.15):
+    """Candles whose open is the previous close; deterministic jitter avoids the exact ties
+    that real markets almost never have (the swing finder needs strict extremes)."""
+    rows, prev = [], closes[0]
+    for i, c in enumerate(closes):
+        o = prev
+        rows.append({"time": T0 + i * H, "open": o, "high": max(o, c) + spread + 0.01 * ((i * 37) % 11),
+                     "low": min(o, c) - spread - 0.01 * ((i * 53) % 13), "close": c, "volume": 1.0})
+        prev = c
+    return rows
+
+
+def _sine(n, amp=2.0, per=12, base=100.0):
+    return [base + amp * math.sin(2 * math.pi * i / per) for i in range(n)]
+
+
+def test_liquidity_sweep_long_fires_on_stop_run_and_not_short():
+    rows = _mk(_sine(120))
+    trough = min(r["low"] for r in rows[-40:])
+    rows.append({"time": rows[-1]["time"] + H, "open": 100.0, "high": 100.6, "low": trough - 0.6,
+                 "close": 100.5, "volume": 1.0})
+    m = signal_masks(Ctx(rows))["liquidity_sweep"]
+    assert m[0][-1] and not m[1][-1]
+
+
+def test_break_retest_long_needs_the_break_the_hold_and_the_retest():
+    rows = _mk([*_sine(100), 102.6, 103.0, 103.2, 103.1])
+    rows.append({"time": rows[-1]["time"] + H, "open": 102.3, "high": 103.0, "low": 102.1,
+                 "close": 102.9, "volume": 1.0})
+    m = signal_masks(Ctx(rows))["break_retest"]
+    assert m[0][-1] and not m[1].any()
+    # without the breakout the same retest candle is just noise
+    flat = _mk(_sine(104))
+    flat.append(dict(rows[-1], time=flat[-1]["time"] + H))
+    assert not signal_masks(Ctx(flat))["break_retest"][0][-1]
+
+
+def test_rsi_divergence_fires_when_the_second_low_is_confirmed():
+    c = [100.0] * 40
+    for _ in range(6):
+        c.append(c[-1] * 0.991)           # sharp selloff: RSI collapses
+    for _ in range(8):
+        c.append(c[-1] * 1.004)
+    for _ in range(18):
+        c.append(c[-1] * 0.998)           # slow grind to a LOWER low with healthier RSI
+    for _ in range(3):
+        c.append(c[-1] * 1.006)
+    ctx = Ctx(_mk(c, spread=0.05))
+    longs = np.flatnonzero(signal_masks(ctx)["rsi_divergence"][0])
+    assert longs.size == 1 and not signal_masks(ctx)["rsi_divergence"][1].any()
+    sw = [s for s in ctx.swings if not s.is_high and s.index + 2 == longs[0]]
+    assert sw, "must fire exactly on the bar the swing low is confirmed (no hindsight)"
+
+
+def test_every_setup_has_a_label_and_explanation():
+    from scanner.core import SETUP_LABELS, _explain
+    rows = walk(200, seed=1)
+    ctx = Ctx(rows)
+    masks = signal_masks(ctx)
+    assert set(masks) == set(SETUP_LABELS)
+    for setup in SETUP_LABELS:
+        for d in (1, -1):
+            lines = _explain(ctx, setup, 100, d)
+            assert len(lines) == 2 and all(isinstance(x, str) and len(x) > 20 for x in lines)
+
+
+# ------------------------------------------------------ confluence + track record
+def _scanner(series=None, db=None):
+    emitted = []
+
+    async def emit(ch, payload):
+        emitted.append((ch, payload))
+
+    sc = ChartScanner(_FM(series or {}), ["XAUUSD"], ["H1", "H4", "D1"], emit, interval_s=2, db=db)
+    return sc, emitted
+
+
+def _read(trend, prob):
+    return {"trend": trend, "forecast": {"probUp": prob}, "supports": [], "resistances": []}
+
+
+def test_confluence_is_signed_bounded_and_explainable():
+    sc, _ = _scanner()
+    sc.reads = {"XAUUSD": {"H1": _read("UP", 0.62), "H4": _read("UP", 0.6), "D1": _read("UP", 0.58)}}
+    buy = {"symbol": "XAUUSD", "direction": "BUY", "quality": 85, "timeframe": "H4", "confirmed": True}
+    bull = sc._confluence("XAUUSD", [buy])
+    assert bull["label"] in {"BUY", "STRONG BUY"} and 0 < bull["score"] <= 100
+    assert sum(c["weightPct"] for c in bull["components"]) == 100 and "3 of 3" in bull["agreement"]
+    sc.reads = {"XAUUSD": {"H1": _read("DOWN", 0.4), "H4": _read("DOWN", 0.38), "D1": _read("DOWN", 0.4)}}
+    bear = sc._confluence("XAUUSD", [dict(buy, direction="SELL")])
+    assert bear["label"] in {"SELL", "STRONG SELL"} and -100 <= bear["score"] < 0
+    sc.reads = {"XAUUSD": {"H1": _read("UP", 0.55), "H4": _read("DOWN", 0.45), "D1": _read("RANGE", 0.5)}}
+    assert sc._confluence("XAUUSD", [])["label"] == "NEUTRAL"       # conflicting timeframes cancel out
+
+
+def _call(cid="XAUUSD:H1:range_breakout:BUY:1", **kw):
+    base = {"id": cid, "symbol": "XAUUSD", "timeframe": "H1", "setup": "range_breakout", "setupLabel": "Range breakout",
+            "direction": "BUY", "grade": "A", "quality": 80, "entry": 100.0, "stop": 98.0, "target1": 103.0,
+            "triggeredAt": T0, "firstSeen": T0 + 5}
+    return base | kw
+
+
+def _bar(k, lo, hi, close=None):
+    return {"time": T0 + k * H, "open": 100.0, "high": hi, "low": lo, "close": close if close is not None else 100.0, "volume": 1.0}
+
+
+def test_track_record_resolves_win_loss_and_timeout_correctly():
+    series = {("XAUUSD", "H1"): [_bar(0, 99, 101)] + [_bar(k, 99.5, 101) for k in range(1, 3)] + [_bar(3, 99.5, 103.4)]}
+    sc, _ = _scanner(series)
+    sc._open[_call()["id"]] = _call()
+    done = sc._track([], 0)
+    assert [d["outcome"] for d in done] == ["win"] and done[0]["r"] == RR_T1 and done[0]["bars"] == 3
+
+    # stop and target inside the SAME bar: the stop is assumed first (conservative, same as the study)
+    sc2, _ = _scanner({("XAUUSD", "H1"): [_bar(0, 99, 101), _bar(1, 97.5, 103.5)]})
+    sc2._open["a"] = _call("a")
+    assert sc2._track([], 0)[0]["outcome"] == "loss"
+
+    # nothing hit for 24 bars -> timeout marked to market and clipped to [-1R, +1.5R]
+    flat = [_bar(0, 99, 101)] + [_bar(k, 99.5, 101, close=101.0) for k in range(1, 26)]
+    sc3, _ = _scanner({("XAUUSD", "H1"): flat})
+    sc3._open["b"] = _call("b")
+    t = sc3._track([], 0)[0]
+    assert t["outcome"] == "timeout" and t["bars"] == 24 and abs(t["r"] - 0.5) < 1e-9
+
+
+def test_track_record_never_double_counts_and_reports_honest_stats():
+    sc, _ = _scanner({("XAUUSD", "H1"): [_bar(0, 99, 101), _bar(1, 99.5, 103.4)]})
+    opp = {**_call(), "confirmed": True}
+    assert len(sc._track([opp], 0)) == 1
+    assert sc._track([opp], 1) == []                    # same id, already closed: not re-opened
+    unconfirmed = {**_call("other"), "confirmed": False}
+    sc._track([unconfirmed], 2)
+    assert "other" not in sc._open                       # forming bars are not scored
+    rec = sc.record()
+    assert rec["n"] == 1 and rec["wins"] == 1 and rec["hitRate"] == 1.0
+    assert rec["ci95"][0] < 0.5                          # one win does not prove anything
+    assert rec["byGrade"]["A"]["n"] == 1 and rec["byGrade"]["B"]["n"] == 0
+
+
+class _MemDB:
+    def __init__(self):
+        self.rows = []
+
+    def save_scan_outcome(self, doc):
+        self.rows.append(doc)
+        return True
+
+    def get_scan_outcomes(self, limit=500):
+        return list(self.rows)
+
+
+def test_track_record_survives_a_restart_via_the_database():
+    db = _MemDB()
+    sc, _ = _scanner({("XAUUSD", "H1"): [_bar(0, 99, 101), _bar(1, 99.5, 103.4)]}, db=db)
+    sc._open["x"] = _call("x")
+    asyncio.run(sc._persist(sc._track([], 10)))
+    assert db.rows and db.rows[0]["outcome"] == "win"
+    reborn, _ = _scanner({}, db=db)                      # fresh process, empty memory
+    asyncio.run(reborn._restore())
+    assert reborn.record()["n"] == 1 and "x" in reborn._closed_ids
+
+
+def test_restricted_live_pass_matches_the_full_computation():
+    """detect_live only computes the last few bars; those bars must be identical to a full pass."""
+    for seed in (1, 2, 3):
+        ctx = Ctx(walk(450, seed=seed, drift=0.0006))
+        full = signal_masks(ctx)
+        start = ctx.n - 14
+        part = signal_masks(ctx, start=start)
+        for setup in full:
+            for side in (0, 1):
+                assert (full[setup][side][start:] == part[setup][side][start:]).all(), (setup, side, seed)
+
+
+def test_large_json_is_gzip_compressed_for_mobile_data_plans():
+    """The scanner snapshot is ~120 KB of JSON polled every few seconds; it must travel compressed."""
+    from fastapi.testclient import TestClient
+
+    import api.app as appmod
+
+    with TestClient(appmod.app) as c:
+        plain = c.get("/openapi.json", headers={"accept-encoding": "identity"})
+        res = c.get("/openapi.json", headers={"accept-encoding": "gzip"})
+    assert plain.status_code == 200 and len(plain.content) > 4000, "need a large body to prove compression"
+    assert res.headers.get("content-encoding") == "gzip"
+    assert int(res.headers["content-length"]) < len(plain.content) / 2

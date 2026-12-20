@@ -27,11 +27,15 @@ from .core import (
     detect_live,
     study_series,
     summarize,
+    wilson,
 )
 
 log = logging.getLogger(__name__)
 
 HIGHER_TF = {"M5": "M15", "M15": "H1", "M30": "H4", "H1": "H4", "H4": "D1"}
+TF_WEIGHT = {"M5": 0.3, "M15": 0.6, "M30": 0.8, "H1": 1.0, "H4": 1.5, "D1": 2.0}
+TREND_VALUE = {"UP": 1.0, "DOWN": -1.0, "RANGE": 0.0}
+MAX_CLOSED = 500
 VERDICT_POINTS = {"supportive": 25, "mixed": 10, "insufficient": 0, "unsupported": -20}
 
 
@@ -50,8 +54,9 @@ class ChartScanner:
     name = "scanner"
 
     def __init__(self, fm: Any, symbols: list[str], timeframes: list[str], emit: Any,
-                 interval_s: float = 8.0) -> None:
+                 interval_s: float = 8.0, db: Any = None) -> None:
         self.fm = fm
+        self.db = db
         self.symbols = list(symbols)
         self.timeframes = [t for t in timeframes if t in TF_MS]
         self.emit = emit
@@ -66,6 +71,10 @@ class ChartScanner:
         self._last_sig: tuple[Any, ...] = ()
         self._last_emit = 0.0
         self._seen: set[str] = set()
+        self.confluence: dict[str, dict[str, Any]] = {}
+        self._open: dict[str, dict[str, Any]] = {}       # calls being tracked, id -> call
+        self.closed: list[dict[str, Any]] = []            # resolved calls, newest first
+        self._closed_ids: set[str] = set()
 
     # -------------------------------------------------------------- helpers
     def _price(self, symbol: str, rows: list[dict[str, Any]]) -> float:
@@ -106,6 +115,110 @@ class ChartScanner:
             parts.append(("Strong level sits before the target", -8))
         score = max(0, min(100, sum(p for _, p in parts)))
         return score, [{"label": a, "points": b} for a, b in parts]
+
+    # ------------------------------------------------------------ confluence
+    def _confluence(self, symbol: str, opps: list[dict[str, Any]]) -> dict[str, Any]:
+        """One explainable bias per market, blended from three independent views.
+
+        50%  trend direction across timeframes (higher timeframes count more)
+        20%  the statistical 12-bar forecast (probability of closing higher)
+        30%  live setups, signed by direction and weighted by quality and timeframe
+        """
+        reads = self.reads.get(symbol, {})
+        tw = sum(TF_WEIGHT.get(tf, 1.0) for tf in reads)
+        trend_c = (sum(TF_WEIGHT.get(tf, 1.0) * TREND_VALUE[r["trend"]] for tf, r in reads.items()) / tw) if tw else 0.0
+        fw = sum(TF_WEIGHT.get(tf, 1.0) for tf, r in reads.items() if r.get("forecast"))
+        fc_c = (sum(TF_WEIGHT.get(tf, 1.0) * (r["forecast"]["probUp"] - 0.5) * 2 for tf, r in reads.items() if r.get("forecast")) / fw) if fw else 0.0
+        raw = sum((1 if o["direction"] == "BUY" else -1) * o["quality"] / 100 * TF_WEIGHT.get(o["timeframe"], 1.0)
+                  for o in opps if o["symbol"] == symbol and o["confirmed"])
+        opp_c = max(-1.0, min(1.0, raw / 3.0))               # three strong aligned setups saturate it
+        score = round(100 * (0.5 * trend_c + 0.2 * fc_c + 0.3 * opp_c))
+        label = ("STRONG BUY" if score >= 55 else "BUY" if score >= 25 else "STRONG SELL" if score <= -55
+                 else "SELL" if score <= -25 else "NEUTRAL")
+        ups = sorted(tf for tf, r in reads.items() if r["trend"] == "UP")
+        downs = sorted(tf for tf, r in reads.items() if r["trend"] == "DOWN")
+        agreement = (f"{len(ups)} of {len(reads)} timeframes trending up" if len(ups) >= len(downs) and ups
+                     else f"{len(downs)} of {len(reads)} timeframes trending down" if downs else "no timeframe is trending")
+        return {"symbol": symbol, "score": score, "label": label, "agreement": agreement,
+                "components": [{"label": "Trend across timeframes", "weightPct": 50, "value": round(trend_c * 100)},
+                               {"label": "12-bar statistical forecast", "weightPct": 20, "value": round(fc_c * 100)},
+                               {"label": "Live setups (quality-weighted)", "weightPct": 30, "value": round(opp_c * 100)}]}
+
+    # ------------------------------------------------------- track record
+    def _resolve(self, call: dict[str, Any], now_ms: int) -> dict[str, Any] | None:
+        """Walk the candles after the signal bar; first of stop / target / timeout decides."""
+        rows = self.fm.store.get(call["symbol"], call["timeframe"])
+        d = 1 if call["direction"] == "BUY" else -1
+        bars = [r for r in rows if r["time"] > call["triggeredAt"]]
+        for k, r in enumerate(bars, start=1):
+            if (r["low"] <= call["stop"]) if d == 1 else (r["high"] >= call["stop"]):
+                return {"outcome": "loss", "r": -1.0, "bars": k}
+            if (r["high"] >= call["target1"]) if d == 1 else (r["low"] <= call["target1"]):
+                return {"outcome": "win", "r": RR_T1, "bars": k}
+            if k >= HORIZON:
+                sd = abs(call["entry"] - call["stop"])
+                r_mtm = max(-1.0, min(RR_T1, d * (r["close"] - call["entry"]) / sd)) if sd else 0.0
+                return {"outcome": "timeout", "r": round(r_mtm, 3), "bars": k}
+        return None
+
+    def _track(self, opps: list[dict[str, Any]], now_ms: int) -> list[dict[str, Any]]:
+        for o in opps:
+            if o["confirmed"] and o["id"] not in self._open and o["id"] not in self._closed_ids:
+                self._open[o["id"]] = {k: o[k] for k in ("id", "symbol", "timeframe", "setup", "setupLabel", "direction",
+                                                          "grade", "quality", "entry", "stop", "target1", "triggeredAt")} | {"firstSeen": now_ms}
+        fresh: list[dict[str, Any]] = []
+        for cid, call in list(self._open.items()):
+            res = self._resolve(call, now_ms)
+            if res is None:
+                continue
+            done = {**call, **res, "closedAt": now_ms}
+            del self._open[cid]
+            self._closed_ids.add(cid)
+            self.closed.insert(0, done)
+            fresh.append(done)
+        del self.closed[MAX_CLOSED:]
+        return fresh
+
+    def record(self) -> dict[str, Any]:
+        """Live accountability: how the scanner's own confirmed calls actually turned out."""
+        def agg(rows: list[dict[str, Any]]) -> dict[str, Any]:
+            n = len(rows)
+            wins = sum(1 for r in rows if r["outcome"] == "win")
+            lo, hi = wilson(wins, n)
+            return {"n": n, "wins": wins, "losses": sum(1 for r in rows if r["outcome"] == "loss"),
+                    "timeouts": sum(1 for r in rows if r["outcome"] == "timeout"),
+                    "hitRate": round(wins / n, 4) if n else None, "ci95": [round(lo, 4), round(hi, 4)],
+                    "expectancyR": round(sum(r["r"] for r in rows) / n, 3) if n else None}
+        return {**agg(self.closed), "open": len(self._open),
+                "byGrade": {g: agg([r for r in self.closed if r["grade"] == g]) for g in ("A", "B", "C", "D")},
+                "since": min((r["firstSeen"] for r in self.closed), default=None),
+                "recent": self.closed[:12],
+                "note": "Calls are tracked from the signal bar close with the same stop/target as the card. "
+                        "History is kept in memory and, when MongoDB is configured, across restarts."}
+
+    async def _persist(self, rows: list[dict[str, Any]]) -> None:
+        if not rows or self.db is None:
+            return
+        for r in rows:
+            try:
+                await asyncio.to_thread(self.db.save_scan_outcome, dict(r))
+            except Exception:
+                log.exception("could not persist scan outcome")
+
+    async def _restore(self) -> None:
+        if self.db is None:
+            return
+        try:
+            rows = await asyncio.to_thread(self.db.get_scan_outcomes, MAX_CLOSED)
+        except Exception:
+            log.exception("could not restore scan outcomes")
+            return
+        for r in rows:
+            if r.get("id") and r["id"] not in self._closed_ids and r.get("outcome") in ("win", "loss", "timeout"):
+                self._closed_ids.add(r["id"])
+                self.closed.append(r)
+        self.closed.sort(key=lambda r: r.get("closedAt", 0), reverse=True)
+        self._seen.update(self._closed_ids)
 
     # ------------------------------------------------------------------ scan
     async def scan_once(self) -> None:
@@ -165,6 +278,9 @@ class ChartScanner:
                 })
         opps.sort(key=lambda o: (-o["quality"], o["ageBars"]))
         self.opps = opps[:80]
+        self.confluence = {sym: self._confluence(sym, self.opps) for sym in self.reads}
+        fresh = self._track(self.opps, now_ms)
+        await self._persist(fresh)
         self.updated_at = now_ms
         self.scan_ms = round((time.time() - t0) * 1000, 1)
         self.stats.mark_ok()
@@ -185,6 +301,7 @@ class ChartScanner:
     async def run(self) -> None:
         if not self.stats.enabled:
             return
+        await self._restore()
         while True:
             try:
                 await self.scan_once()
@@ -204,7 +321,8 @@ class ChartScanner:
                        for tf, r in tfs.items()} for s, tfs in self.reads.items()}
         return {"ok": True, "updatedAt": self.updated_at, "scanMs": self.scan_ms,
                 "seriesScanned": sum(len(v) for v in self.reads.values()),
-                "timeframes": self.timeframes, "opportunities": self.opps, "reads": compact}
+                "timeframes": self.timeframes, "opportunities": self.opps, "reads": compact,
+                "confluence": self.confluence, "record": self.record()}
 
     def detail(self, symbol: str, timeframe: str) -> dict[str, Any] | None:
         read = self.reads.get(symbol, {}).get(timeframe)

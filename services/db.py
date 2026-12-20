@@ -88,6 +88,7 @@ class Database:
             ("email_otps", "expiresAt", {"expireAfterSeconds": 0}),
             ("sessions", "expiresAt", {"expireAfterSeconds": 0}),
             ("api_keys", "keyId", {"unique": True}),
+            ("scan_outcomes", "id", {"unique": True}),
             ("market_snapshots", "createdAt", {"expireAfterSeconds": 3 * 86400}),
             ("trade_outcomes", "signalId", {"unique": True, "sparse": True}),
             ("candle_history",
@@ -430,6 +431,28 @@ class Database:
             return list(db.trade_outcomes.find({}, {"_id": 0}).sort("closedAt", DESCENDING).limit(max(1, min(1000, limit))))
         except Exception:
             log.exception("get_outcomes failed")
+            return []
+
+    def save_scan_outcome(self, doc: dict[str, Any]) -> bool:
+        """Persist one resolved scanner call (idempotent on ``id``). False if the store is unavailable."""
+        db = self._db()
+        if db is None:
+            return False
+        try:
+            db.scan_outcomes.update_one({"id": doc["id"]}, {"$setOnInsert": dict(doc)}, upsert=True)
+            return True
+        except Exception:
+            log.exception("save_scan_outcome failed")
+            return False
+
+    def get_scan_outcomes(self, limit: int = 500) -> list[dict[str, Any]]:
+        db = self._db()
+        if db is None:
+            return []
+        try:
+            return list(db.scan_outcomes.find({}, {"_id": 0}).sort("closedAt", DESCENDING).limit(max(1, min(1000, limit))))
+        except Exception:
+            log.exception("get_scan_outcomes failed")
             return []
 
     def get_learning_profile(self, pattern_key: str) -> dict[str, Any] | None:

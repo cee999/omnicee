@@ -36,6 +36,9 @@ SETUP_LABELS = {
     "sr_rejection": "Level rejection",
     "squeeze_breakout": "Volatility squeeze break",
     "exhaustion_reversal": "Exhaustion reversal",
+    "liquidity_sweep": "Liquidity sweep",
+    "break_retest": "Break & retest",
+    "rsi_divergence": "RSI divergence",
 }
 
 
@@ -126,9 +129,14 @@ def trend_state(ctx: Ctx) -> np.ndarray:
 
 
 # ------------------------------------------------------------------- detectors
-def signal_masks(ctx: Ctx) -> dict[str, tuple[np.ndarray, np.ndarray]]:
-    """setup -> (long_mask, short_mask). Value at i uses data <= i only."""
+def signal_masks(ctx: Ctx, start: int = 0) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """setup -> (long_mask, short_mask). Value at i uses data <= i only.
+
+    ``start`` skips the per-bar loops before that index (the live pass only needs the last few
+    bars); masks at i >= start are identical to a full computation, earlier entries are False.
+    """
     n = ctx.n
+    lo30, lo40 = max(30, start), max(40, start)
     a = ctx.atr
     rg, body = ctx.rng(), ctx.body()
     bull = ctx.c > ctx.o
@@ -166,7 +174,7 @@ def signal_masks(ctx: Ctx) -> dict[str, tuple[np.ndarray, np.ndarray]]:
             engulf_bear[1:] = bear[1:] & bull[:-1] & (ctx.c[1:] <= ctx.o[:-1]) & (ctx.o[1:] >= ctx.c[:-1])
         pin_bull = (ctx.lower_wick() >= 0.55 * rg) & bull
         pin_bear = (ctx.upper_wick() >= 0.55 * rg) & bear
-        for i in range(30, n):
+        for i in range(lo30, n):
             ai = a[i]
             if not math.isfinite(ai) or ai <= 0:
                 continue
@@ -187,9 +195,69 @@ def signal_masks(ctx: Ctx) -> dict[str, tuple[np.ndarray, np.ndarray]]:
                                    sq_prev & (ctx.c < ctx.bb_dn) & bear)
 
         # 5. exhaustion reversal: RSI stretched within the last 3 bars, then an engulfing candle
-        rmin = np.array([np.nanmin(ctx.rsi[max(0, i - 2):i + 1]) if i >= 14 else np.nan for i in range(n)])
-        rmax = np.array([np.nanmax(ctx.rsi[max(0, i - 2):i + 1]) if i >= 14 else np.nan for i in range(n)])
+        rmin = np.full(n, np.nan)
+        rmax = np.full(n, np.nan)
+        for i in range(max(14, start - 2), n):
+            rmin[i] = np.nanmin(ctx.rsi[max(0, i - 2):i + 1])
+            rmax[i] = np.nanmax(ctx.rsi[max(0, i - 2):i + 1])
         out["exhaustion_reversal"] = (engulf_bull & (rmin < 30), engulf_bear & (rmax > 70))
+
+        # 6. liquidity sweep: a wick takes out a recent swing extreme (resting stops) and closes back inside
+        sl, ss = zeros(), zeros()
+        sw_lo = [(s.index, s.price) for s in ctx.swings if not s.is_high]
+        sw_hi = [(s.index, s.price) for s in ctx.swings if s.is_high]
+        for i in range(lo30, n):
+            ai = a[i]
+            if not math.isfinite(ai) or ai <= 0:
+                continue
+            for si, sp in sw_lo:                       # swing confirmed (si+2) before bar i, within 80 bars
+                if si + 2 > i - 1 or si < i - 80:
+                    continue
+                untouched = si + 3 >= i or ctx.lo[si + 3:i].min() >= sp
+                if (untouched and ctx.lo[i] < sp - 0.05 * ai and ctx.c[i] > sp and bull[i]
+                        and ctx.lower_wick()[i] >= 0.45 * rg[i]):
+                    sl[i] = True
+            for si, sp in sw_hi:
+                if si + 2 > i - 1 or si < i - 80:
+                    continue
+                untouched = si + 3 >= i or ctx.h[si + 3:i].max() <= sp
+                if (untouched and ctx.h[i] > sp + 0.05 * ai and ctx.c[i] < sp and bear[i]
+                        and ctx.upper_wick()[i] >= 0.45 * rg[i]):
+                    ss[i] = True
+        out["liquidity_sweep"] = (sl, ss)
+
+        # 7. break & retest: a multi-touch level broke decisively, price held beyond it, now retests it and holds
+        bl, bs = zeros(), zeros()
+        for i in range(lo40, n):
+            ai = a[i]
+            if not math.isfinite(ai) or ai <= 0:
+                continue
+            w0 = max(1, i - 8)
+            for lv in ctx.levels_before(i):
+                p = lv["price"]
+                if bull[i] and p - 0.5 * ai <= ctx.lo[i] <= p + 0.25 * ai and ctx.c[i] > p:
+                    brk = np.flatnonzero((ctx.c[w0:i] > p + 0.1 * ai) & (ctx.c[w0 - 1:i - 1] <= p))
+                    if brk.size and i - (w0 + int(brk[0])) >= 2 and (ctx.c[w0 + int(brk[0]):i] > p - 0.3 * ai).all():
+                        bl[i] = True
+                if bear[i] and p - 0.25 * ai <= ctx.h[i] <= p + 0.5 * ai and ctx.c[i] < p:
+                    brk = np.flatnonzero((ctx.c[w0:i] < p - 0.1 * ai) & (ctx.c[w0 - 1:i - 1] >= p))
+                    if brk.size and i - (w0 + int(brk[0])) >= 2 and (ctx.c[w0 + int(brk[0]):i] < p + 0.3 * ai).all():
+                        bs[i] = True
+        out["break_retest"] = (bl, bs)
+
+        # 8. RSI divergence, evaluated the bar the second swing is CONFIRMED (swing idx + 2)
+        dl, ds = zeros(), zeros()
+        for seq, is_low in ((sw_lo, True), (sw_hi, False)):
+            for k in range(1, len(seq)):
+                (bi, bp), (ai_, ap) = seq[k], seq[k - 1]
+                i = bi + 2
+                if i >= n or i < start or not 6 <= bi - ai_ <= 80 or not math.isfinite(a[i]):
+                    continue
+                if is_low and bp < ap - 0.1 * a[i] and ctx.rsi[bi] > ctx.rsi[ai_] + 3 and ctx.rsi[ai_] < 45 and bull[i]:
+                    dl[i] = True
+                if not is_low and bp > ap + 0.1 * a[i] and ctx.rsi[bi] < ctx.rsi[ai_] - 3 and ctx.rsi[ai_] > 55 and bear[i]:
+                    ds[i] = True
+        out["rsi_divergence"] = (dl, ds)
 
     for k, (lg, sh) in out.items():  # warm-up bars have NaN indicators: never signal there
         valid = np.isfinite(a) & (np.arange(n) >= 30)
@@ -341,6 +409,15 @@ def _explain(ctx: Ctx, setup: str, i: int, d: int) -> list[str]:
     if setup == "squeeze_breakout":
         return ["Bollinger bandwidth was in its lowest 15% of the last 100 bars (volatility squeeze)",
                 f"Close broke the {'upper' if d == 1 else 'lower'} band — volatility expanding {side}"]
+    if setup == "liquidity_sweep":
+        return [f"Price wicked through a recent swing {'low' if d == 1 else 'high'} where stop orders rest, then closed back {'above' if d == 1 else 'below'} it",
+                f"The long {'lower' if d == 1 else 'upper'} wick shows the stop-run was rejected — {side} reversal"]
+    if setup == "break_retest":
+        return [f"Price broke {'above' if d == 1 else 'below'} a level that had held at least twice and stayed beyond it",
+                f"Now retesting that level from the {'top' if d == 1 else 'bottom'}: old {'resistance' if d == 1 else 'support'} is acting as {'support' if d == 1 else 'resistance'} ({side} candle)"]
+    if setup == "rsi_divergence":
+        return [f"Price made a {'lower low' if d == 1 else 'higher high'} but RSI did not follow — momentum is fading",
+                f"The swing is confirmed and a {side} candle followed"]
     return [f"RSI was stretched ({'<30' if d == 1 else '>70'}) within the last 3 bars",
             f"{side.capitalize()} engulfing candle suggests the move is exhausted"]
 
@@ -349,7 +426,7 @@ def detect_live(ctx: Ctx, tf_ms: int, now_ms: int, max_age: int = 8) -> list[Eve
     """Setups that fired within the last ``max_age`` bars and are neither stopped out nor at target."""
     if ctx.n < MIN_BARS:
         return []
-    masks = signal_masks(ctx)
+    masks = signal_masks(ctx, start=max(0, ctx.n - 1 - max_age - 2))
     last_closed = bool(ctx.t[-1] + tf_ms <= now_ms)
     found: dict[tuple[str, int], Event] = {}
     for setup, (lg, sh) in masks.items():

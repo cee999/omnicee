@@ -13,7 +13,6 @@ import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
-import ChartDesk from './components/terminal/ChartDesk.jsx';
 import './styles/terminal.css';
 import { OutcomesSection } from './components/OutcomesSection.jsx';
 import { errorForResponse } from './lib/http.js';
@@ -1707,11 +1706,10 @@ function useLiveFeed(authKey) {
 /* ── Navigation model ───────────────────────────────────────────────── */
 const TABS = [
   { key: 'DASH', label: 'Home', fkey: 'F1', icon: LayoutDashboard },
-  { key: 'CHARTS', label: 'Charts', fkey: 'F2', icon: TrendingUp },
+  { key: 'SCAN', label: 'Scanner', fkey: 'F2', icon: Radar },
   { key: 'OPPS', label: 'Opps', fkey: 'F3', icon: Flame },
   { key: 'SIGNALS', label: 'Signals', fkey: 'F4', icon: Radio },
   { key: 'NEWS', label: 'News', fkey: 'F5', icon: Newspaper },
-  { key: 'SCAN', label: 'Scanner', fkey: 'F6', icon: Radar },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -2802,7 +2800,8 @@ export default function OmniceeDashboard() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
-      if (tab && ['DASH', 'CHARTS', 'OPPS', 'SCAN', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
+      if (tab === 'CHARTS') return 'SCAN';          // the Charts tab was replaced by the Scanner
+      if (tab && ['DASH', 'OPPS', 'SCAN', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -2827,7 +2826,7 @@ export default function OmniceeDashboard() {
   }, []);
   const openChart = useCallback((sym) => {
     if (sym && SYMBOLS.includes(sym)) setChartSymbol(sym);
-    setActiveTab('CHARTS');
+    setActiveTab('SCAN');
   }, []);
   useEffect(() => {
     try {
@@ -2905,7 +2904,7 @@ export default function OmniceeDashboard() {
 
   return (
     <AppErrorBoundary>
-    <div className={`omni-root text-sm${activeTab === 'CHARTS' ? ' is-charts' : ''}`} data-theme={theme} style={{ minHeight: '100dvh', background: 'var(--void)', color: 'var(--text)' }}>
+    <div className="omni-root text-sm" data-theme={theme} style={{ minHeight: '100dvh', background: 'var(--void)', color: 'var(--text)' }}>
       <ThemeStyle />
       {feed.signalToast ? <SignalToast toast={feed.signalToast} onDismiss={feed.dismissSignalToast} /> : null}
       <TopBar
@@ -2950,7 +2949,7 @@ export default function OmniceeDashboard() {
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
-            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} symbols={SYMBOLS} theme={theme} initialSymbol={chartSymbol} now={feed.now} />}
+            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
@@ -2958,15 +2957,6 @@ export default function OmniceeDashboard() {
                 engine={feed.engineHealth} feedHealth={feed.feedHealth} accountBalance={feed.accountBalance}
                 deskBrief={feed.deskBrief} calendar={feed.calendar} now={feed.now || Date.now()}
                 onOpenChart={openChart}
-              />
-            )}
-            {activeTab === 'CHARTS' && (
-              <ChartDesk
-                symbols={SYMBOLS} labelOf={symLabel} decimalsOf={(sym) => DECIMALS[sym] ?? 2}
-                fmtPrice={fmtPrice} fmtPct={fmtPct} sourceLabel={sourceLabel}
-                quotes={feed.quotes || {}} prices={feed.prices || {}} changes={feed.changes || {}}
-                signals={feed.signals} theme={theme} now={feed.now || Date.now()}
-                symbol={chartSymbol} onSymbolChange={setChartSymbol}
               />
             )}
             {activeTab === 'OPPS' && (

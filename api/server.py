@@ -857,7 +857,7 @@ async def start_backend(app) -> dict[str, Any]:
         app.state.history = history
         spawn_feed(history)
     if not cfg.DISABLE_SCANNER:
-        scanner = ChartScanner(fm, symbols, cfg.timeframes, fm.emit, cfg.SCANNER_INTERVAL_S)
+        scanner = ChartScanner(fm, symbols, cfg.timeframes, fm.emit, cfg.SCANNER_INTERVAL_S, db=app.state.db)
         app.state.scanner = scanner
         spawn_feed(scanner)
     if not cfg.DISABLE_KRAKEN:
