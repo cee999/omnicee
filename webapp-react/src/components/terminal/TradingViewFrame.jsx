@@ -1,15 +1,15 @@
 import React, { useEffect, useRef } from 'react';
 
-/** Symbols that TradingView's free embed is allowed to serve (broker-specific OANDA/FXCM feeds are not). */
+/** The exact symbols this app already used when TradingView charts were loading for you. */
 export const TV_SYMBOL = {
-  XAUUSD: 'FX_IDC:XAUUSD',
-  EURUSD: 'FX_IDC:EURUSD',
-  GBPUSD: 'FX_IDC:GBPUSD',
-  USDJPY: 'FX_IDC:USDJPY',
+  XAUUSD: 'OANDA:XAUUSD',
+  EURUSD: 'OANDA:EURUSD',
+  GBPUSD: 'OANDA:GBPUSD',
+  USDJPY: 'OANDA:USDJPY',
   BTCUSDT: 'BINANCE:BTCUSDT',
   ETHUSDT: 'BINANCE:ETHUSDT',
   USOIL: 'TVC:USOIL',
-  UUP: 'TVC:DXY',
+  UUP: 'AMEX:UUP',
 };
 
 const TV_INTERVAL = { M15: '15', H1: '60', H4: '240', D1: 'D' };
@@ -48,7 +48,7 @@ export default function TradingViewFrame({ symbol, timeframe, theme }) {
         new window.TradingView.widget({
           autosize: true, symbol: TV_SYMBOL[symbol] || symbol, interval: TV_INTERVAL[timeframe] || '15',
           timezone: 'Etc/UTC', theme: theme === 'light' ? 'light' : 'dark', style: '1', locale: 'en',
-          toolbar_bg: 'transparent', backgroundColor: 'rgba(0,0,0,0)', enable_publishing: false,
+          toolbar_bg: theme === 'light' ? '#eef1f6' : '#05070c', enable_publishing: false,
           hide_side_toolbar: window.innerWidth < 768, allow_symbol_change: false, withdateranges: true,
           studies: ['STD;EMA'], container_id: id,
         });

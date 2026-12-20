@@ -14,7 +14,6 @@ import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import ChartDesk from './components/terminal/ChartDesk.jsx';
 import './styles/terminal.css';
-import { SystemStatusPanel } from './components/SystemStatusPanel.jsx';
 import { OutcomesSection } from './components/OutcomesSection.jsx';
 import { errorForResponse } from './lib/http.js';
 
@@ -1715,8 +1714,6 @@ const TABS = [
   { key: 'OPPS', label: 'Opps', fkey: 'F3', icon: Flame },
   { key: 'SIGNALS', label: 'Signals', fkey: 'F4', icon: Radio },
   { key: 'NEWS', label: 'News', fkey: 'F5', icon: Newspaper },
-  { key: 'ANALYSIS', label: 'Radar', fkey: 'F6', icon: Layers },
-  { key: 'MONITOR', label: 'System', fkey: 'F7', icon: Activity },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -2562,133 +2559,6 @@ function NewsTab({ news, mode }) {
   );
 }
 
-/* ── MONITOR ────────────────────────────────────────────────────────── */
-function MonitorTab({ auditLog, uptimeSec, mode, fetchErrors, analysisLive, socketLive }) {
-  // Deep health (engine / feeds / database / resources). Polled only while this tab is open.
-  const [sysStatus, setSysStatus] = useState(null);
-  const [sysError, setSysError] = useState(null);
-  useEffect(() => {
-    if (mode !== 'live') return undefined;
-    let cancelled = false;
-    const load = async () => {
-      try {
-        const r = await omniFetch('/api/system-status');
-        if (!cancelled) { setSysStatus(r); setSysError(null); }
-      } catch (e) {
-        if (!cancelled) setSysError(e?.code === 'AUTH_REQUIRED' ? 'sign in to view' : String(e?.message || e));
-      }
-    };
-    load();
-    const id = setInterval(load, 15000);
-    return () => { cancelled = true; clearInterval(id); };
-  }, [mode]);
-  const uptimeLabel = mode === 'live' && uptimeSec != null
-    ? `${Math.floor(uptimeSec / 3600)}h ${Math.floor((uptimeSec % 3600) / 60)}m`
-    : null;
-  const activeErrors = Object.entries(fetchErrors || {}).filter(([, v]) => v);
-
-  return (
-    <div className="p-3 space-y-3 w-full">
-      <div className="omni-panel p-4 space-y-2">
-        <SectionHeader icon={Activity} title="System" sub={uptimeLabel || ''} />
-        <div className="font-mono text-[12px] flex flex-wrap gap-4" style={{ color: 'var(--textDim)' }}>
-          <span style={{ color: socketLive ? 'var(--emerald)' : 'var(--coral)' }}>{socketLive ? '● Socket' : '○ Socket'}</span>
-          <span style={{ color: mode === 'live' ? 'var(--emerald)' : 'var(--textFaint)' }}>{mode === 'live' ? 'Backend' : 'Offline'}</span>
-          {analysisLive ? <span style={{ color: 'var(--gold)' }}>{analysisLive.symbol} {analysisLive.timeframe}</span> : null}
-        </div>
-        {activeErrors.length > 0 && (
-          <div className="font-mono text-[10px]" style={{ color: 'var(--coral)' }}>
-            {activeErrors.slice(0, 3).map(([k, v]) => <div key={k}>{k}: {String(v).slice(0, 80)}</div>)}
-          </div>
-        )}
-      </div>
-      {mode === 'live' && (
-        <div className="omni-panel p-4">
-          <SectionHeader icon={Database} title="Health" sub="engine · feeds · database" />
-          <SystemStatusPanel status={sysStatus} error={sysError} />
-        </div>
-      )}
-      {Array.isArray(auditLog) && auditLog.length > 0 && (
-        <div className="omni-panel p-4">
-          <SectionHeader icon={ScrollText} title="Events" sub={`${Math.min(auditLog.length, 20)}`} />
-          <div className="max-h-64 overflow-y-auto omni-scroll space-y-1">
-            {auditLog.slice(0, 20).map((e, i) => (
-              <div key={e.id || i} className="font-mono text-[10px] flex flex-wrap gap-2 py-1.5 border-b" style={{ borderColor: 'var(--border)', color: 'var(--textDim)' }}>
-                <span style={{ color: 'var(--textFaint)' }}>{e.timestamp ? timeAgo(e.timestamp) : ''}</span>
-                <span style={{ color: 'var(--text)' }}>{e.symbol || e.type || ''}</span>
-                <span className="truncate">{e.reason || e.message || e.action || ''}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-
-function AnalysisTab({ mode, signals, prices, quotes, analysisLive }) {
-  const live = mode === 'live';
-  const list = Array.isArray(signals) ? signals : [];
-  const bySym = useMemo(() => {
-    const map = {};
-    for (const s of list) {
-      if (!s?.symbol) continue;
-      const prev = map[s.symbol];
-      if (!prev || (s.timestamp || 0) > (prev.timestamp || 0)) map[s.symbol] = s;
-    }
-    return map;
-  }, [list]);
-
-  if (!live) {
-    return (
-      <div className="p-3 w-full">
-        <div className="omni-panel p-4">
-          <SectionHeader icon={Layers} title="Radar" />
-          <WaitingForBackend height={160} label="Connecting…" />
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="p-3 w-full space-y-3">
-      <SectionHeader
-        icon={Radio}
-        title="Radar"
-        sub={analysisLive ? `${analysisLive.symbol} ${analysisLive.timeframe}` : ''}
-      />
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {SYMBOLS.map((sym) => {
-          const s = bySym[sym];
-          const q = quotes?.[sym];
-          const px = q?.bid ?? q?.price ?? prices?.[sym];
-          const act = s ? String(s.action).toUpperCase() : '—';
-          const isFire = act === 'BUY' || act === 'SELL' || act === 'LONG' || act === 'SHORT';
-          const isWait = act === 'WAIT';
-          const color = isFire ? 'var(--emerald)' : isWait ? 'var(--gold)' : 'var(--textFaint)';
-          return (
-            <div key={sym} className="omni-panel2 p-3">
-              <div className="flex items-center justify-between font-mono text-[12px]">
-                <span style={{ color: 'var(--text)' }}>{symLabel(sym)}</span>
-                <span style={{ color, fontWeight: 700 }}>{isFire ? act : isWait ? 'WAIT' : '—'}</span>
-              </div>
-              <div className="font-mono text-[11px] mt-1 tabular-nums" style={{ color: 'var(--textDim)' }}>
-                {px != null ? fmtPrice(sym, px) : '—'}
-              </div>
-              {s && (
-                <div className="font-mono text-[10px] mt-1" style={{ color: 'var(--textFaint)' }}>
-                  {s.timeframe || ''} · {signalScore(s) || '—'}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function DeskTab() { return null; }
 
 const PWA_DONE_KEY = 'omnicee_pwa_done';
@@ -2790,7 +2660,7 @@ function InstallBanner({ installEvt, onInstalled, loggedIn }) {
   };
 
   return (
-    <div className="px-2 pt-2">
+    <div className="px-2 pt-2 omni-install">
       <div className="flex items-center gap-3 px-3 py-2 rounded-xl" style={{ border: '1px solid var(--border)', background: 'var(--panel)' }}>
         <Download size={16} style={{ color: 'var(--textDim)', flex: 'none' }} aria-hidden="true" />
         <div className="flex-1 min-w-0 text-[14px] font-semibold" style={{ color: 'var(--text)' }}>
@@ -2934,7 +2804,7 @@ export default function OmniceeDashboard() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
-      if (tab && ['DASH', 'CHARTS', 'SIGNALS', 'ANALYSIS', 'NEWS', 'MONITOR'].includes(tab)) return tab;
+      if (tab && ['DASH', 'CHARTS', 'OPPS', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -3106,12 +2976,6 @@ export default function OmniceeDashboard() {
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
             {activeTab === 'NEWS' && <NewsTab news={feed.news} mode={feed.mode} />}
-            {activeTab === 'ANALYSIS' && (
-              <AnalysisTab mode={feed.mode} signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} />
-            )}
-            {activeTab === 'MONITOR' && (
-              <MonitorTab auditLog={feed.auditLog} uptimeSec={feed.uptimeSec} mode={feed.mode} fetchErrors={feed.fetchErrors} analysisLive={feed.analysisLive} socketLive={feed.socketLive} />
-            )}
           </ErrorBoundary>
         </div>
         <div className="omni-hide-xs flex items-center justify-center gap-2 py-0.5 border-t font-mono text-[8px] uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--textFaint)' }}>

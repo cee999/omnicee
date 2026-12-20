@@ -20,7 +20,7 @@ export default function ChartDesk({
   symbol, onSymbolChange, fetchCandles, sourceLabel,
 }) {
   const [timeframe, setTimeframe] = useState('M15');
-  const [engine, setEngine] = useState('native'); // native | tradingview
+  const [engine, setEngine] = useState('tradingview'); // tradingview | native
   const active = symbols.includes(symbol) ? symbol : symbols[0];
   const quote = quotes?.[active];
   const last = Number.isFinite(Number(quote?.price)) ? Number(quote.price) : (Number.isFinite(prices?.[active]) ? prices[active] : null);
@@ -89,8 +89,8 @@ export default function ChartDesk({
             ))}
           </div>
           <div className="cd-seg" role="group" aria-label="Chart engine" style={{ marginLeft: 0 }}>
-            <button type="button" aria-pressed={engine === 'native'} onClick={() => setEngine('native')}>Live</button>
             <button type="button" aria-pressed={engine === 'tradingview'} onClick={() => setEngine('tradingview')}>TradingView</button>
+            <button type="button" aria-pressed={engine === 'native'} onClick={() => setEngine('native')}>Omnicee</button>
           </div>
         </div>
         {engine === 'native' ? (
