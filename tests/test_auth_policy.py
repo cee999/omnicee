@@ -135,7 +135,13 @@ def test_authenticated_request_passes_and_gets_security_headers(client):
     assert r.status_code == 200
     assert r.headers["x-content-type-options"] == "nosniff"
     assert r.headers["x-frame-options"] == "DENY"
-    assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
+    csp = r.headers["content-security-policy"]
+    assert "frame-ancestors 'none'" in csp
+    # TradingView charts need exactly these; scripts must still never be inline or from anywhere else.
+    script_src = next(d for d in csp.split(";") if d.strip().startswith("script-src"))
+    assert "https://s3.tradingview.com" in script_src
+    assert "unsafe-inline" not in script_src and "*" not in script_src
+    assert "https://*.tradingview.com" in csp and "https://*.tradingview-widget.com" in csp
 
 
 def test_default_is_closed_for_institutional_deployments():
@@ -149,3 +155,9 @@ def test_default_is_closed_for_institutional_deployments():
 def test_production_rejects_default_otp_pepper():
     with pytest.raises(ValueError, match="OTP_PEPPER"):
         Settings(NODE_ENV="production", EA_SECRET="x" * 32, MONGODB_URI="mongodb://h/x")
+
+
+def test_app_shell_is_never_cached_by_the_browser(client):
+    r = client.get("/sw.js")
+    if r.status_code == 200:
+        assert r.headers["cache-control"] == "no-cache"

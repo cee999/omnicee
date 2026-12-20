@@ -235,7 +235,7 @@ class FeedManager:
         rows = []
         for sym, row in self.store.last_prices.items():
             if sym in want:
-                rows.append({k: row.get(k) for k in ("symbol", "price", "bid", "ask", "change", "source")})
+                rows.append({k: row.get(k) for k in ("symbol", "price", "bid", "ask", "change", "source", "atMs")})
         rows.sort(key=lambda r: r["symbol"])
         return rows
 
