@@ -29,6 +29,7 @@ from .core import (
     summarize,
     wilson,
 )
+from .edge import edge_report
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +76,17 @@ class ChartScanner:
         self._open: dict[str, dict[str, Any]] = {}       # calls being tracked, id -> call
         self.closed: list[dict[str, Any]] = []            # resolved calls, newest first
         self._closed_ids: set[str] = set()
+        self._edge_memo: tuple[tuple[Any, ...], dict[str, Any]] | None = None
+
+    # ----------------------------------------------------------------- edge
+    def edge(self) -> dict[str, Any]:
+        """Which setups show an edge that survives multiple-testing correction. Memoised per bar close."""
+        sig = tuple(sorted((k, c["key"]) for k, c in self._cache.items()))
+        if self._edge_memo and self._edge_memo[0] == sig:
+            return self._edge_memo[1]
+        out = edge_report(dict(self._cache), as_of=self.updated_at)
+        self._edge_memo = (sig, out)
+        return out
 
     # -------------------------------------------------------------- helpers
     def _price(self, symbol: str, rows: list[dict[str, Any]]) -> float:

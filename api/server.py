@@ -42,6 +42,7 @@ import socketio
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from analytics.market_map import build_market_map
 from config import get_settings
 from contracts.api_requests import (
     MAX_EA_TICKS,
@@ -142,6 +143,36 @@ async def scanner_symbol(request: Request, symbol: str, timeframe: str = "H1") -
     out = sc.detail(symbol.upper(), timeframe) if sc else None
     if out is None:
         raise HTTPException(404, "no scan yet for this symbol/timeframe")
+    return out
+
+
+@router.get("/edge")
+async def edge(request: Request) -> dict[str, Any]:
+    """Setup-by-market evidence with false-discovery control: what actually looks like an edge."""
+    sc = getattr(request.app.state, "scanner", None)
+    if sc is None:
+        return {"ok": True, "enabled": False, "cells": [], "pooled": []}
+    return {**await asyncio.to_thread(sc.edge), "enabled": True}
+
+
+_MAP_TTL_S = 30.0
+
+
+@router.get("/market-map")
+async def market_map(request: Request) -> dict[str, Any]:
+    """Correlation, dollar strength and market temperature from the hourly history we already hold."""
+    fm = _fm(request)
+    if fm is None:
+        raise HTTPException(503, "engine disabled")
+    state = request.app.state
+    hit = getattr(state, "_market_map_cache", None)
+    if hit and time.monotonic() - hit[0] < _MAP_TTL_S:
+        return hit[1]
+    syms = _cfg(request).symbols
+    h1 = {s: fm.store.get(s, "H1") for s in syms}
+    out = await asyncio.to_thread(build_market_map, h1, syms)
+    out["asOf"] = int(time.time() * 1000)
+    state._market_map_cache = (time.monotonic(), out)
     return out
 
 
