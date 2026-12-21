@@ -200,7 +200,7 @@
 /* ------------------------------------------------------------ phone / installed app */
 @media (max-width: 640px) {
   #root .omni-root .omni-topbar { padding: 6px 10px; gap: 8px; }
-  #root .omni-root .omni-topbar .omni-chip { min-width: 34px; min-height: 34px; width: 34px; height: 34px; padding: 0; }
+  #root .omni-root .omni-topbar .omni-chip { min-width: 40px; min-height: 40px; width: 40px; height: 40px; padding: 0; }
   #root .omni-root .omni-topbar button[title='Sign out or switch account'] { padding: 6px 10px; font-size: 12px; }
   #root .omni-root .omni-install { padding: 6px 8px 0; }
   #root .omni-root .omni-install > div { padding: 6px 10px; border-radius: 10px; }
@@ -211,4 +211,13 @@
   #root .omni-root .dk-sub { font-size: 13px; }
   #root .omni-root .omni-nav { padding-bottom: env(safe-area-inset-bottom, 0px); }
   #root .omni-root .omni-nav-btn { min-height: 52px; }
+}
+
+/* touch devices: every control is at least 40px, from phone to tablet */
+@media (max-width: 1023px) {
+  #root .omni-root .omni-topbar button[title='Sign out or switch account'] { min-height: 40px; padding: 0 12px; }
+  #root .omni-root .omni-install button { min-height: 40px; padding-left: 14px; padding-right: 14px; }
+  .tp-wrap { height: 40px; }
+  .tp-item { min-height: 40px; }
+  #root .omni-root .omni-chip { min-width: 40px; }
 }

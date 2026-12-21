@@ -7,11 +7,12 @@ import {
   Circle, Zap, Database,
   Terminal, Newspaper, Radar,
   Layers, Target,
-  Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download,
-} from 'lucide-react';
+  Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download, Network, FlaskConical } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import NewsTab, { useNewsWire } from './components/NewsTab.jsx';
+import EdgeTab from './components/EdgeTab.jsx';
+import MarketsTab from './components/MarketsTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
@@ -1708,8 +1709,10 @@ function useLiveFeed(authKey) {
 const TABS = [
   { key: 'DASH', label: 'Home', fkey: 'F1', icon: LayoutDashboard },
   { key: 'SCAN', label: 'Scanner', fkey: 'F2', icon: Radar },
-  { key: 'SIGNALS', label: 'Signals', fkey: 'F3', icon: Radio },
-  { key: 'NEWS', label: 'News', fkey: 'F4', icon: Newspaper },
+  { key: 'MARKETS', label: 'Markets', fkey: 'F3', icon: Network },
+  { key: 'EDGE', label: 'Edge', fkey: 'F4', icon: FlaskConical },
+  { key: 'SIGNALS', label: 'Signals', fkey: 'F5', icon: Radio },
+  { key: 'NEWS', label: 'News', fkey: 'F6', icon: Newspaper },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -2542,7 +2545,7 @@ export default function OmniceeDashboard() {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
       if (tab === 'CHARTS') return 'SCAN';          // the Charts tab was replaced by the Scanner
-      if (tab && ['DASH', 'SCAN', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
+      if (tab && ['DASH', 'SCAN', 'MARKETS', 'EDGE', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -2702,6 +2705,8 @@ export default function OmniceeDashboard() {
                 onOpenChart={openChart}
               />
             )}
+            {activeTab === 'MARKETS' && <MarketsTab fetcher={omniFetch} labelOf={symLabel} />}
+            {activeTab === 'EDGE' && <EdgeTab fetcher={omniFetch} labelOf={symLabel} />}
             {activeTab === 'SIGNALS' && (
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
