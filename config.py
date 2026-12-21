@@ -150,6 +150,8 @@ class Settings(BaseSettings):
     DISABLE_KRAKEN: bool = False
     DISABLE_HISTORY: bool = False
     DISABLE_SCANNER: bool = False
+    DISABLE_NEWSDESK: bool = False
+    NEWS_EXTRA_FEEDS: str = ""   # comma-separated extra RSS/Atom URLs
     SCANNER_INTERVAL_S: float = Field(default=8.0, ge=2.0)
     DISABLE_TWELVE_DATA: bool = False
     DISABLE_STOCKDATA: bool = False

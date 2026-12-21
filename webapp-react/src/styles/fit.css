@@ -1,0 +1,13 @@
+/* Global fit guarantees for every tab, phone to desktop. Loaded last; deliberately low-specificity
+   (:where) so it only fills gaps and never overrides a component's own layout. */
+:where(.omni-root) { min-width: 0; overflow-wrap: break-word; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+:where(.omni-root img, .omni-root svg, .omni-root video, .omni-root canvas, .omni-root iframe) { max-width: 100%; }
+:where(.omni-main > *) { min-width: 0; }
+/* long unbroken strings (tickers, URLs, hashes) must wrap instead of widening the page */
+:where(.omni-root a, .omni-root p, .omni-root li, .omni-root h1, .omni-root h2, .omni-root h3) { overflow-wrap: anywhere; }
+/* inputs at 16px+ stop iOS Safari zooming the page when focused */
+@media (max-width: 640px) { :where(.omni-root input:not([type='checkbox']):not([type='radio']), .omni-root select, .omni-root textarea) { font-size: 16px; } }
+/* phones in landscape: reclaim vertical space */
+@media (max-height: 480px) and (orientation: landscape) { :where(.omni-root .sc-head p) { display: none; } }
+/* respect the notch / rounded corners on installed (standalone) apps */
+:where(.omni-main) { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }

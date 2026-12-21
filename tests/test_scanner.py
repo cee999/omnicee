@@ -373,3 +373,27 @@ def test_large_json_is_gzip_compressed_for_mobile_data_plans():
     assert plain.status_code == 200 and len(plain.content) > 4000, "need a large body to prove compression"
     assert res.headers.get("content-encoding") == "gzip"
     assert int(res.headers["content-length"]) < len(plain.content) / 2
+
+
+def test_edge_lab_matrix_covers_every_setup_market_and_side_with_a_baseline():
+    series = {("XAUUSD", "H1"): walk(500, seed=31, drift=0.0008), ("EURUSD", "H1"): walk(500, seed=32),
+              ("XAUUSD", "H4"): walk(500, seed=33)}
+    for rows in series.values():
+        for r in rows:
+            r["time"] -= 800 * H
+
+    async def emit(ch, payload):
+        pass
+
+    sc = ChartScanner(_FM(series), ["XAUUSD", "EURUSD"], ["H1", "H4"], emit, interval_s=2)
+    asyncio.run(sc.scan_once())
+    e = sc.edge("H1")
+    assert e["symbols"] == ["EURUSD", "XAUUSD"] and e["timeframe"] == "H1"          # H4-only data does not leak in
+    from scanner.core import SETUP_LABELS
+    assert [s["key"] for s in e["setups"]] == list(SETUP_LABELS)
+    cell = e["cells"]["XAUUSD"]["range_breakout"]["L"]
+    assert {"n", "hitRate", "ci95", "expectancyR", "baselineHitRate", "edgeR", "verdict"} <= set(cell)
+    assert cell["baselineHitRate"] is not None and 0 <= cell["baselineHitRate"] <= 1
+    pooled_n = e["pooled"]["range_breakout"]["L"]["n"]
+    assert pooled_n == sum(e["cells"][s]["range_breakout"]["L"]["n"] for s in e["symbols"])   # pooled = sum of markets
+    assert "stop 1.5 ATR" in e["tradeDefinition"] and sc.edge("D1")["symbols"] == []

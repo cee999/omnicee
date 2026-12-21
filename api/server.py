@@ -63,6 +63,7 @@ from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
 from feeds.myfxbook import MyfxbookFeed
 from feeds.news import fetch_news
+from feeds.newsdesk import DEFAULT_SOURCES, NewsDesk, extra_sources, finnhub_sources
 from feeds.premium_feeds import KrakenFeed, StockDataPoller, TwelveDataPoller
 from feeds.rest_pollers import (
     AlphaVantageSentiment,
@@ -75,6 +76,7 @@ from feeds.rest_pollers import (
     YahooQuotePoller,
 )
 from feeds.ws_feeds import BinanceFeed, DerivFeed, FinnhubWS
+from intel.service import IntelService
 from orchestrator.engine import Orchestrator
 from scanner.service import ChartScanner
 from services.auth import AuthBackendUnavailable, timing_safe_eq
@@ -132,6 +134,24 @@ async def scanner_all(request: Request) -> dict[str, Any]:
     if sc is None:
         return {"ok": True, "enabled": False, "opportunities": [], "reads": {}}
     return {**sc.snapshot(), "enabled": True}
+
+
+@router.get("/intel")
+async def intel(request: Request) -> dict[str, Any]:
+    """Cross-market intelligence: sessions, currency strength, risk regime, movers, volatility, correlations."""
+    svc = getattr(request.app.state, "intel", None)
+    if svc is None:
+        return {"ok": True, "enabled": False}
+    return {**await asyncio.to_thread(svc.snapshot), "enabled": True}
+
+
+@router.get("/edge")
+async def edge(request: Request, timeframe: str = "H1") -> dict[str, Any]:
+    """Edge Lab: historical performance of every setup on every market versus a random-entry baseline."""
+    sc = getattr(request.app.state, "scanner", None)
+    if sc is None:
+        return {"ok": True, "enabled": False, "cells": {}, "setups": [], "symbols": []}
+    return {**sc.edge(timeframe.upper()), "enabled": True}
 
 
 @router.get("/scanner/{symbol}")
@@ -305,8 +325,33 @@ async def calendar(request: Request, limit: int = 50) -> dict[str, Any]:
             "note": None if events else "calendar sources warming up"}
 
 
+@router.get("/news/desk")
+async def news_desk(request: Request, limit: int = 60, category: str | None = None, asset: str | None = None,
+                    impact: str | None = None, hours: float = 24, sort: str = "rank", q: str | None = None) -> dict[str, Any]:
+    """Everything the News tab shows in one round trip: ranked stories, per-market pulse, breaking list,
+    source health, the next economic events and the crypto fear/greed + dominance snapshot."""
+    desk = getattr(request.app.state, "newsdesk", None)
+    if desk is None:
+        return {"ok": True, "enabled": False, "stories": [], "count": 0}
+    cal = getattr(request.app.state, "calendar", None)
+    mi = getattr(request.app.state, "market_info", None)
+    now_ms = int(time.time() * 1000)
+    stories = desk.stories(limit=limit, category=category, asset=asset, impact=impact, hours=max(0.25, min(72.0, hours)),
+                           sort="latest" if sort == "latest" else "rank", q=q)
+    events = [e for e in (cal.upcoming(60) if cal else []) if e.get("impact") in ("high", "medium")
+              and now_ms - 3 * 3600_000 <= e["time"] <= now_ms + 72 * 3600_000]
+    events.sort(key=lambda e: e["time"])
+    return {"ok": True, "enabled": True, "now": now_ms, "stories": stories, "count": len(stories),
+            "pulse": desk.pulse(), "breaking": desk.breaking(), "status": desk.status(), "calendar": events[:25],
+            "crypto": {"fearGreed": mi.fear_greed if mi else None, "global": mi.crypto_global if mi else None}}
+
+
 @router.get("/news")
-async def news(symbol: str | None = None, limit: int = 30) -> dict[str, Any]:
+async def news(request: Request, symbol: str | None = None, limit: int = 30) -> dict[str, Any]:
+    desk = getattr(request.app.state, "newsdesk", None)
+    legacy = desk.legacy_items(limit=limit, symbol=symbol) if desk else []
+    if legacy:
+        return {"ok": True, "news": legacy, "count": len(legacy)}
     try:
         items = await fetch_news(limit=limit, symbol=symbol)
     except Exception:
@@ -726,7 +771,7 @@ async def _socket_bridge(app) -> None:
     """Fan the event bus out to connected Socket.IO clients."""
     bus = app.state.bus
     q = bus.subscribe_queue("market_update", "signal", "engine_telemetry",
-                            "feed_health", "candles_seeded", "scanner_update")
+                            "feed_health", "candles_seeded", "scanner_update", "news_update")
     while True:
         channel, payload = await q.get()
         try:
@@ -856,6 +901,12 @@ async def start_backend(app) -> dict[str, Any]:
         history = HistoryBackfill(fm, symbols, cfg.timeframes, cfg.TWELVE_DATA_API_KEY)
         app.state.history = history
         spawn_feed(history)
+    app.state.intel = IntelService(fm, symbols)
+    if not cfg.DISABLE_NEWSDESK:
+        desk = NewsDesk([*DEFAULT_SOURCES, *finnhub_sources(cfg.FINNHUB_API_KEY), *extra_sources(cfg.NEWS_EXTRA_FEEDS)],
+                        emit=fm.emit, symbols=symbols)
+        app.state.newsdesk = desk
+        spawn_feed(desk)
     if not cfg.DISABLE_SCANNER:
         scanner = ChartScanner(fm, symbols, cfg.timeframes, fm.emit, cfg.SCANNER_INTERVAL_S, db=app.state.db)
         app.state.scanner = scanner
