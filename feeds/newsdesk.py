@@ -24,7 +24,6 @@ import html
 import logging
 import re
 import time
-import xml.etree.ElementTree as ET
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -32,6 +31,9 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
+from defusedxml import (
+    ElementTree as ET,  # hardened parser: refuses entity expansion and external entities
+)
 
 from .base import FeedStats
 
@@ -338,7 +340,7 @@ class NewsDesk:
             story = self._match(toks, it["published_ms"])
             if story is None:
                 e = enrich(title, it.get("summary") or "", src)
-                sid = hashlib.sha1(" ".join(sorted(toks) or [title.lower()]).encode()).hexdigest()[:12]
+                sid = hashlib.sha1(" ".join(sorted(toks) or [title.lower()]).encode(), usedforsecurity=False).hexdigest()[:12]
                 story = _Story(sid, title, it.get("summary") or "", src.trust, toks, e["category"], e["tags"], e["assets"],
                                e["impact"], e["tone"], it["published_ms"], it["published_ms"], [ref], now_ms)
                 self._stories[sid] = story
