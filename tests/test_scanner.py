@@ -387,7 +387,7 @@ def test_edge_lab_matrix_covers_every_setup_market_and_side_with_a_baseline():
 
     sc = ChartScanner(_FM(series), ["XAUUSD", "EURUSD"], ["H1", "H4"], emit, interval_s=2)
     asyncio.run(sc.scan_once())
-    e = sc.edge("H1")
+    e = sc.edge_matrix("H1")
     assert e["symbols"] == ["EURUSD", "XAUUSD"] and e["timeframe"] == "H1"          # H4-only data does not leak in
     from scanner.core import SETUP_LABELS
     assert [s["key"] for s in e["setups"]] == list(SETUP_LABELS)
@@ -396,4 +396,4 @@ def test_edge_lab_matrix_covers_every_setup_market_and_side_with_a_baseline():
     assert cell["baselineHitRate"] is not None and 0 <= cell["baselineHitRate"] <= 1
     pooled_n = e["pooled"]["range_breakout"]["L"]["n"]
     assert pooled_n == sum(e["cells"][s]["range_breakout"]["L"]["n"] for s in e["symbols"])   # pooled = sum of markets
-    assert "stop 1.5 ATR" in e["tradeDefinition"] and sc.edge("D1")["symbols"] == []
+    assert "stop 1.5 ATR" in e["tradeDefinition"] and sc.edge_matrix("D1")["symbols"] == []

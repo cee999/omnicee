@@ -223,7 +223,14 @@ function EdgeLab({ fetcher, labelOf }) {
   const [tf, setTf] = useState('H1');
   const [side, setSide] = useState('L');
   const [sel, setSel] = useState(null);
-  const { data, err } = usePoll(fetcher, `/api/edge?timeframe=${tf}`, 60000);
+  const { data, err } = usePoll(fetcher, `/api/edge-matrix?timeframe=${tf}`, 60000);
+  const { data: fdr } = usePoll(fetcher, '/api/edge', 60000);
+  // cells that survive the false-discovery test AND are stable across both halves of history
+  const survivors = useMemo(() => new Set((fdr?.cells || []).filter((c) => c.survivor).map((c) => `${c.symbol}|${c.setup}|${c.direction}|${c.timeframe}`)
+    .concat((fdr?.pooled || []).filter((c) => c.survivor).map((c) => `*|${c.setup}|${c.direction}|${c.timeframe}`))), [fdr]);
+  const proof = (sym, setup) => ({ survivor: survivors.has(`${sym}|${setup}|${side === 'L' ? 'BUY' : 'SELL'}|${tf}`),
+    row: (fdr?.cells || []).find((c) => c.symbol === (sym === '*' ? 'ALL' : sym) && c.setup === setup && c.direction === (side === 'L' ? 'BUY' : 'SELL') && c.timeframe === tf)
+      || (sym === '*' ? (fdr?.pooled || []).find((c) => c.setup === setup && c.direction === (side === 'L' ? 'BUY' : 'SELL') && c.timeframe === tf) : null) });
   if (err) return <div className="sc-banner" role="alert">Edge Lab unavailable: {err}</div>;
   const cell = (c) => c?.[side];
   const detail = sel ? (sel.symbol === '*' ? data?.pooled?.[sel.setup] : data?.cells?.[sel.symbol]?.[sel.setup])?.[side] : null;
@@ -238,6 +245,13 @@ function EdgeLab({ fetcher, labelOf }) {
           {[['L', 'Buy setups'], ['S', 'Sell setups']].map(([k, l]) => <button key={k} type="button" aria-pressed={k === side} className={k === side ? 'on' : ''} onClick={() => setSide(k)}>{l}</button>)}
         </div>
       </div>
+      {fdr?.family && (
+        <section className="in-card in-fdr" aria-label="Multiple-testing check">
+          <header className="in-cardhead"><b>How much of this is luck?</b></header>
+          <p className="sc-fine"><b>{fdr.family.tested}</b> setup/market/timeframe combinations have enough history to test. <b>{fdr.family.looksGood}</b> look good on their own, but testing that many guarantees some look good by chance. Only <b className={fdr.family.survivors ? 'sc-pos' : 'sc-neg'}>{fdr.family.survivors}</b> survive a false-discovery correction and stay positive in both halves of history (marked ★).</p>
+          <p className="sc-fine">{fdr.disclosure}</p>
+        </section>
+      )}
       {!data ? <div className="sc-empty">Loading the edge study…</div> : data.symbols.length === 0 ? <div className="sc-empty">No history analysed yet for this timeframe.</div> : (
         <section className="in-card" aria-label="Edge matrix">
           <div className="in-matrixwrap">
@@ -251,11 +265,12 @@ function EdgeLab({ fetcher, labelOf }) {
                       const c = cell(sym === '*' ? data.pooled[st.key] : data.cells[sym]?.[st.key]);
                       const [, tone] = VERDICT[c?.verdict] || VERDICT.insufficient;
                       const on = sel?.setup === st.key && sel?.symbol === sym;
+                      const star = proof(sym, st.key).survivor;
                       return (
                         <td key={sym}>
                           <button type="button" className={`in-cell in-v-${tone}${on ? ' on' : ''}`} onClick={() => setSel({ setup: st.key, symbol: sym })}
-                            aria-label={`${st.label} ${sym === '*' ? 'all markets' : sym}: ${c?.n || 0} cases, ${VERDICT[c?.verdict]?.[0] || 'too few'}`}>
-                            <b>{c?.n >= 15 ? pct1(c.hitRate) : '·'}</b><small>{c?.n || 0}</small>
+                            aria-label={`${st.label} ${sym === '*' ? 'all markets' : sym}: ${c?.n || 0} cases, ${VERDICT[c?.verdict]?.[0] || 'too few'}${star ? ', passes the false-discovery test' : ''}`}>
+                            <b>{c?.n >= 15 ? pct1(c.hitRate) : '·'}{star ? ' ★' : ''}</b><small>{c?.n || 0}</small>
                           </button>
                         </td>
                       );
@@ -285,6 +300,12 @@ function EdgeLab({ fetcher, labelOf }) {
               <p className="sc-fine">Likely true hit rate {pct1(detail.ci95?.[0])}–{pct1(detail.ci95?.[1])}. Edge versus random entry: <b className={detail.edgeR >= 0 ? 'sc-pos' : 'sc-neg'}>{sgn(detail.edgeR)}R per trade</b>.
                 {detail.verdict === 'unsupported' && ' History does not back this setup here — the scanner will not rank it highly.'}
                 {detail.verdict === 'insufficient' && ' Too few past cases to judge: treat any signal from it as unproven.'}</p>
+              {(() => {
+                const pr = proof(sel.symbol, sel.setup);
+                if (pr.survivor) return <p className="in-note in-ok">★ Passes the false-discovery test and is positive in both halves of its history{pr.row?.pValue != null ? ` (p = ${pr.row.pValue.toFixed(4)})` : ''}.</p>;
+                if (detail.verdict === 'supportive') return <p className="in-warn">Looks good on its own, but does <b>not</b> survive the false-discovery correction: with this many combinations tested, it may be luck.</p>;
+                return null;
+              })()}
             </>
           )}
         </section>

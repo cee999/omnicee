@@ -74,6 +74,31 @@ DEFAULT_SOURCES: tuple[Source, ...] = (
 )
 
 
+def wire_sources(existing: tuple[Source, ...] | list[Source] = DEFAULT_SOURCES) -> list[Source]:
+    """Add the curated feeds from ``feeds.newswire`` (Google News per market, Investing.com, ...) that the
+    desk does not already poll, so both modules share ONE list of URLs rather than drifting apart."""
+    from .newswire import SOURCES as WIRE  # late import keeps newsdesk importable on its own
+
+    have = {s.url for s in existing}
+    out: list[Source] = []
+    for i, (name, url, cat) in enumerate(WIRE):
+        if url in have:
+            continue
+        gn = "news.google.com" in url
+        out.append(Source(f"{'gn' if gn else 'wire'}{i}", name, "rss", url, cat if cat in ("crypto", "forex", "macro") else "markets",
+                          0.5 if gn else 0.6, 180 if gn else 120))
+    return out
+
+
+_GN_SUFFIX = re.compile(r"^(?P<title>.+?)\s+-\s+(?P<outlet>[^-]{2,40})$")
+
+
+def split_outlet(title: str) -> tuple[str, str | None]:
+    """Google News appends ' - Outlet' to titles. Returns (clean title, outlet)."""
+    m = _GN_SUFFIX.match(title)
+    return (m["title"].strip(), m["outlet"].strip()) if m else (title, None)
+
+
 def finnhub_sources(api_key: str) -> list[Source]:
     """Finnhub's news API is reliable from cloud hosts; one request per category."""
     if not api_key:
@@ -309,7 +334,7 @@ class NewsDesk:
             if not title or now_ms - it["published_ms"] > STORY_TTL_MS:
                 continue
             toks = frozenset(t for t in _tokens(title) if len(t) >= 3 and t not in STOPWORDS)
-            ref = {"id": src.id, "name": src.name, "url": it.get("link") or "", "time": it["published_ms"]}
+            ref = {"id": src.id, "name": it.get("outlet") or src.name, "url": it.get("link") or "", "time": it["published_ms"]}
             story = self._match(toks, it["published_ms"])
             if story is None:
                 e = enrich(title, it.get("summary") or "", src)
@@ -447,7 +472,11 @@ class NewsDesk:
             raise RuntimeError(f"HTTP {status}")
         self._validators[src.id] = {"etag": h.get("etag", ""), "modified": h.get("last-modified", "")}
         if src.kind == "rss":
-            return parse_feed(body, now_ms)
+            items = parse_feed(body, now_ms)
+            if "news.google.com" in src.url:
+                for it in items:
+                    it["title"], it["outlet"] = split_outlet(it["title"])
+            return items
         import json
         data = json.loads(body)
         if src.kind == "cryptocompare":

@@ -13,6 +13,7 @@ import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import IntelTab from './components/IntelTab.jsx';
 import NewsDesk from './components/NewsDesk.jsx';
+import { useNewsWire } from './components/NewsTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
@@ -2065,11 +2066,6 @@ function DashTab({ prices, quotes, changes, mode, analysisLive, socketLive, cryp
   );
 }
 
-/* ── OPPORTUNITIES SCREENER ─────────────────────────────────────────
-   Backend already ranked these (signal-pipeline/opportunity-ranker.js,
-   broadcast + /api/watchlist) — this tab was the missing piece: the
-   frontend fetched /api/watchlist for relativeStrength only and threw
-   the ranked `opportunities` array away. This just displays it. */
 function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, onOpenChart }) {
   const [expanded, setExpanded] = useState(null);
   const [desk, setDesk] = useState('ALL');
@@ -2304,7 +2300,6 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
   );
 }
 
-/* ── NEWS ───────────────────────────────────────────────────────────── */
 function DeskTab() { return null; }
 
 const PWA_DONE_KEY = 'omnicee_pwa_done';
@@ -2616,6 +2611,8 @@ export default function OmniceeDashboard() {
   // authKey: restart polling and the socket the moment a session exists. Without it both
   // started before login (rejected), then waited for the next 20 s tick / never upgraded to push.
   const feed = useLiveFeed(user?.token || null);
+  // One shared poll for the wire: the News tab reads it, the scanner uses it for event-risk chips.
+  const wire = useNewsWire(omniFetch, { enabled: !!user?.token, everyMs: 60_000 });
 
   // MUST stay above any conditional return — React crashes (blank screen after login)
   // if hook count changes between "logged out" and "logged in" renders.
@@ -2699,7 +2696,7 @@ export default function OmniceeDashboard() {
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
-            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
+            {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} news={wire.items} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}

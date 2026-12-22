@@ -42,6 +42,7 @@ import socketio
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from analytics.market_map import build_market_map
 from config import get_settings
 from contracts.api_requests import (
     MAX_EA_TICKS,
@@ -63,7 +64,8 @@ from feeds.integrity import DataIntegrityMonitor
 from feeds.manager import FeedManager
 from feeds.myfxbook import MyfxbookFeed
 from feeds.news import fetch_news
-from feeds.newsdesk import DEFAULT_SOURCES, NewsDesk, extra_sources, finnhub_sources
+from feeds.newsdesk import DEFAULT_SOURCES, NewsDesk, extra_sources, finnhub_sources, wire_sources
+from feeds.newswire import fetch_wire
 from feeds.premium_feeds import KrakenFeed, StockDataPoller, TwelveDataPoller
 from feeds.rest_pollers import (
     AlphaVantageSentiment,
@@ -145,13 +147,14 @@ async def intel(request: Request) -> dict[str, Any]:
     return {**await asyncio.to_thread(svc.snapshot), "enabled": True}
 
 
-@router.get("/edge")
-async def edge(request: Request, timeframe: str = "H1") -> dict[str, Any]:
-    """Edge Lab: historical performance of every setup on every market versus a random-entry baseline."""
+@router.get("/edge-matrix")
+async def edge_matrix(request: Request, timeframe: str = "H1") -> dict[str, Any]:
+    """Edge Lab heat-map: per market and setup, hit rate vs a random-entry baseline on one timeframe.
+    (/api/edge is the false-discovery-corrected list of which cells survive; the UI overlays the two.)"""
     sc = getattr(request.app.state, "scanner", None)
     if sc is None:
         return {"ok": True, "enabled": False, "cells": {}, "setups": [], "symbols": []}
-    return {**sc.edge(timeframe.upper()), "enabled": True}
+    return {**sc.edge_matrix(timeframe.upper()), "enabled": True}
 
 
 @router.get("/scanner/{symbol}")
@@ -161,6 +164,36 @@ async def scanner_symbol(request: Request, symbol: str, timeframe: str = "H1") -
     out = sc.detail(symbol.upper(), timeframe) if sc else None
     if out is None:
         raise HTTPException(404, "no scan yet for this symbol/timeframe")
+    return out
+
+
+@router.get("/edge")
+async def edge(request: Request) -> dict[str, Any]:
+    """Setup-by-market evidence with false-discovery control: what actually looks like an edge."""
+    sc = getattr(request.app.state, "scanner", None)
+    if sc is None:
+        return {"ok": True, "enabled": False, "cells": [], "pooled": []}
+    return {**await asyncio.to_thread(sc.edge), "enabled": True}
+
+
+_MAP_TTL_S = 30.0
+
+
+@router.get("/market-map")
+async def market_map(request: Request) -> dict[str, Any]:
+    """Correlation, dollar strength and market temperature from the hourly history we already hold."""
+    fm = _fm(request)
+    if fm is None:
+        raise HTTPException(503, "engine disabled")
+    state = request.app.state
+    hit = getattr(state, "_market_map_cache", None)
+    if hit and time.monotonic() - hit[0] < _MAP_TTL_S:
+        return hit[1]
+    syms = _cfg(request).symbols
+    h1 = {s: fm.store.get(s, "H1") for s in syms}
+    out = await asyncio.to_thread(build_market_map, h1, syms)
+    out["asOf"] = int(time.time() * 1000)
+    state._market_map_cache = (time.monotonic(), out)
     return out
 
 
@@ -347,17 +380,27 @@ async def news_desk(request: Request, limit: int = 60, category: str | None = No
 
 
 @router.get("/news")
-async def news(request: Request, symbol: str | None = None, limit: int = 30) -> dict[str, Any]:
-    desk = getattr(request.app.state, "newsdesk", None)
-    legacy = desk.legacy_items(limit=limit, symbol=symbol) if desk else []
-    if legacy:
-        return {"ok": True, "news": legacy, "count": len(legacy)}
+async def news(symbol: str | None = None, limit: int = 60) -> dict[str, Any]:
+    """Live wire first (many sources, tagged, newest first). Yahoo search fills in only if the wire is empty."""
+    limit = max(1, min(limit, 120))
+    wire: dict[str, Any] = {}
     try:
-        items = await fetch_news(limit=limit, symbol=symbol)
+        wire = await fetch_wire()
     except Exception:
-        log.exception("news fetch failed")
-        items = []
-    return {"ok": True, "news": items, "count": len(items)}
+        log.exception("news wire failed")
+    items = list(wire.get("items") or [])
+    if symbol:
+        want = symbol.upper()
+        items = [i for i in items if want in (i.get("markets") or [])]
+    if not items:
+        try:
+            items = await fetch_news(limit=limit, symbol=symbol)
+        except Exception:
+            log.exception("news fetch failed")
+            items = []
+    return {"ok": True, "news": items[:limit], "count": len(items[:limit]), "asOf": wire.get("asOf"),
+            "sources": wire.get("sources") or {}, "liveSources": wire.get("liveSources", 0),
+            "totalSources": wire.get("totalSources", 0), "stale": bool(wire.get("stale"))}
 
 
 @router.get("/sentiment")
@@ -903,7 +946,7 @@ async def start_backend(app) -> dict[str, Any]:
         spawn_feed(history)
     app.state.intel = IntelService(fm, symbols)
     if not cfg.DISABLE_NEWSDESK:
-        desk = NewsDesk([*DEFAULT_SOURCES, *finnhub_sources(cfg.FINNHUB_API_KEY), *extra_sources(cfg.NEWS_EXTRA_FEEDS)],
+        desk = NewsDesk([*DEFAULT_SOURCES, *wire_sources(), *finnhub_sources(cfg.FINNHUB_API_KEY), *extra_sources(cfg.NEWS_EXTRA_FEEDS)],
                         emit=fm.emit, symbols=symbols)
         app.state.newsdesk = desk
         spawn_feed(desk)

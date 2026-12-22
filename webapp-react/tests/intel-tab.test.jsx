@@ -27,13 +27,17 @@ const edge = { ok: true, timeframe: 'H1', timeframes: ['M15', 'H1', 'H4', 'D1'],
     XAUUSD: { range_breakout: { L: cell(22, 0.5, 'mixed', 0.05), S: cell(0, null, 'insufficient') }, sr_rejection: { L: cell(18, 0.45, 'mixed'), S: cell(0, null, 'insufficient') } } },
   pooled: { range_breakout: { L: cell(62, 0.56, 'supportive'), S: cell(5, 0.2, 'insufficient') }, sr_rejection: { L: cell(48, 0.36, 'unsupported', -0.1), S: cell(0, null, 'insufficient') } },
   tradeDefinition: 'entry at signal close, stop 1.5 ATR, target 1.5R' };
+const fdr = { ok: true, family: { tested: 40, looksGood: 9, survivors: 1, tooFewTrades: 20 }, disclosure: 'Past results are not a forecast.',
+  cells: [{ symbol: 'EURUSD', timeframe: 'H1', setup: 'range_breakout', direction: 'BUY', survivor: true, pValue: 0.0012, stable: true },
+    { symbol: 'XAUUSD', timeframe: 'H1', setup: 'range_breakout', direction: 'BUY', survivor: false, pValue: 0.2, stable: true }], pooled: [] };
 const opp = (id, symbol, direction, entry, stop) => ({ id, symbol, direction, entry, stop, target1: direction === 'BUY' ? entry + (entry - stop) * 1.5 : entry - (stop - entry) * 1.5,
   target2: entry, timeframe: 'H1', grade: 'A', confirmed: true, setupLabel: 'Range breakout', quality: 80 });
 const scanner = { ok: true, enabled: true, updatedAt: NOW, seriesScanned: 8, opportunities: [opp('a', 'EURUSD', 'BUY', 1.085, 1.08), opp('b', 'GBPUSD', 'BUY', 1.27, 1.265)], reads: {}, confluence: {}, record: null };
 
 const fetcher = vi.fn(async (path) => {
   if (path.startsWith('/api/intel')) return intel;
-  if (path.startsWith('/api/edge')) return edge;
+  if (path.startsWith('/api/edge-matrix')) return edge;
+  if (path.startsWith('/api/edge')) return fdr;
   if (path.startsWith('/api/scanner')) return scanner;
   throw new Error(`unexpected ${path}`);
 });
@@ -64,7 +68,9 @@ describe('IntelTab', () => {
     mount();
     fireEvent.click(await screen.findByRole('tab', { name: 'Edge Lab' }));
     await waitFor(() => screen.getByRole('region', { name: 'Edge matrix' }));
-    fireEvent.click(screen.getByRole('button', { name: /Range breakout EURUSD: 40 cases, Edge/ }));
+    expect(screen.getByText(/survive a false-discovery correction/).textContent).toMatch(/Only 1 survive/);
+    fireEvent.click(screen.getByRole('button', { name: /Range breakout EURUSD: 40 cases, Edge, passes the false-discovery test/ }));
+    expect(await screen.findByText(/Passes the false-discovery test and is positive in both halves/)).toBeTruthy();
     const detail = await screen.findByText(/Range breakout · Buy · EURUSD H1/);
     expect(detail).toBeTruthy();
     const panel = within(detail.closest('section'));

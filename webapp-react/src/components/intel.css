@@ -51,3 +51,5 @@
 @media (min-width: 480px) { .in-sessions { grid-template-columns: repeat(4, 1fr); } .in-kpis { grid-template-columns: repeat(4, 1fr); } .in-form { grid-template-columns: repeat(3, 1fr); } }
 @media (min-width: 700px) { .in { padding-inline: 20px; } .in-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } .in-views { max-width: 560px; } }
 @media (min-width: 1100px) { .in { padding: 22px 24px 48px; } .in-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .in-views { position: static; } .in-sizes { grid-template-columns: repeat(2, 1fr); } }
+
+.in-note { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13px; line-height: 1.5; } .in-ok { background: color-mix(in srgb, var(--emerald) 12%, var(--panel)); border: 1px solid color-mix(in srgb, var(--emerald) 40%, var(--border)); }

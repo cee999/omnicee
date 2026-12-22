@@ -8,13 +8,16 @@ import json
 import pytest
 
 from feeds.newsdesk import (
+    DEFAULT_SOURCES,
     NewsDesk,
     Source,
     enrich,
     extra_sources,
     finnhub_sources,
     parse_feed,
+    split_outlet,
     tone,
+    wire_sources,
 )
 
 NOW = 1_800_000_000_000
@@ -243,3 +246,25 @@ def test_source_builders():
 ])
 def test_rate_decisions_are_high_impact_however_they_are_worded(title):
     assert enrich(title, "", CNBC)["impact"]["level"] == "HIGH"
+
+
+def test_wire_sources_reuse_the_shared_list_without_duplicates():
+    from feeds.newswire import SOURCES
+    extra = wire_sources(DEFAULT_SOURCES)
+    urls = [s.url for s in [*DEFAULT_SOURCES, *extra]]
+    assert len(urls) == len(set(urls)), "a feed must never be polled twice"
+    assert any("news.google.com" in s.url for s in extra) and all(s.trust <= 0.6 for s in extra)
+    assert len(extra) == len([1 for _, u, _ in SOURCES if u not in {d.url for d in DEFAULT_SOURCES}])
+    assert wire_sources([Source("x", "x", "rss", u) for _, u, _ in SOURCES]) == []
+
+
+def test_google_news_outlet_suffix_is_split_so_stories_still_cluster():
+    assert split_outlet("Bitcoin falls below $60,000 as traders liquidate - Reuters") == ("Bitcoin falls below $60,000 as traders liquidate", "Reuters")
+    assert split_outlet("Plain headline without outlet")[1] is None
+    d = NewsDesk([CDESK])
+    gn = Source("gn1", "News: bitcoin", "rss", "https://news.google.com/rss/search?q=bitcoin", "crypto", 0.5)
+    t1, o1 = split_outlet("Bitcoin falls below $60,000 as traders liquidate - Reuters")
+    d.ingest(gn, [{**_item(t1, link="https://gn/1"), "outlet": o1}], NOW)
+    d.ingest(CDESK, [_item("Bitcoin falls below $60,000 as traders liquidate", link="https://cd/1")], NOW)
+    rows = d.stories(now_ms=NOW)
+    assert len(rows) == 1 and {s["name"] for s in rows[0]["sources"]} == {"Reuters", "CoinDesk"}

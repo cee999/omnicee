@@ -243,8 +243,8 @@ class SessionFilter:
         "FOREX_MAJOR": [0.3, 0.2, 0.2, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 0.95, 0.9, 0.85, 0.8, 0.9, 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.35, 0.35, 0.3],
         "CRYPTO": [0.8] * 24,
         "METALS": [0.3, 0.2, 0.2, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 0.95, 0.9, 0.85, 0.8, 0.9, 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.35, 0.35, 0.3],
-        "INDICES": [0.2] * 7 + [0.5, 0.9, 1.0, 1.0, 1.0, 0.9, 0.7, 0.4, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
-        "ENERGY": [0.2] * 7 + [0.5, 0.9, 1.0, 1.0, 1.0, 0.9, 0.7, 0.4, 0.2, 0.2, 0.2, 0.2, 0.2, 0.2],
+        "INDICES": [0.2] * 7 + [0.5, 0.9, 1.0, 1.0, 1.0, 0.9, 0.7, 0.4] + [0.2] * 9,
+        "ENERGY": [0.2] * 7 + [0.5, 0.9, 1.0, 1.0, 1.0, 0.9, 0.7, 0.4] + [0.2] * 9,
         "FOREX_CROSS": [0.3, 0.2, 0.2, 0.2, 0.3, 0.5, 0.7, 0.9, 1.0, 0.95, 0.9, 0.85, 0.8, 0.9, 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.35, 0.35, 0.3],
     }
 
@@ -265,7 +265,7 @@ class SessionFilter:
                     "breakdown": breakdown}
         # liquidity
         curve = self.LIQUIDITY.get(klass, self.LIQUIDITY["FOREX_MAJOR"])
-        liq = curve[ts.tm_hour] * 100
+        liq = curve[min(ts.tm_hour, len(curve) - 1)] * 100  # a short curve must never crash analysis
         breakdown["liquidity"] = round(liq, 1)
         if liq < 15:
             return {"allowed": False, "reason": "illiquid hour", "multiplier": 0.0,
