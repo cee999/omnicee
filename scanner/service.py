@@ -336,32 +336,6 @@ class ChartScanner:
                 "timeframes": self.timeframes, "opportunities": self.opps, "reads": compact,
                 "confluence": self.confluence, "record": self.record()}
 
-    def edge_matrix(self, timeframe: str) -> dict[str, Any]:
-        """Edge Lab: for every market and setup, how the setup actually performed on this timeframe's
-        history versus a random entry (same stop/target). Shows where there is NO edge just as plainly."""
-        keys = list(SETUP_LABELS)
-        cells: dict[str, dict[str, Any]] = {}
-        bars: dict[str, int] = {}
-        for (sym, tf), cached in self._cache.items():
-            if tf != timeframe:
-                continue
-            st = cached["study"]
-            bars[sym] = len(st["fwd"])
-            cells[sym] = {k: {side: summarize(st["events"].get(f"{k}:{side}", []), st["base"][side])
-                              for side in ("L", "S")} for k in keys}
-        pooled = {}
-        for k in keys:
-            pooled[k] = {}
-            for side in ("L", "S"):
-                rs = [r for c in self._cache if c[1] == timeframe for r in self._cache[c]["study"]["events"].get(f"{k}:{side}", [])]
-                base = [r for c in self._cache if c[1] == timeframe for r in self._cache[c]["study"]["base"][side]]
-                pooled[k][side] = summarize(rs, base)
-        return {"ok": True, "timeframe": timeframe, "timeframes": self.timeframes,
-                "setups": [{"key": k, "label": SETUP_LABELS[k]} for k in keys],
-                "symbols": sorted(cells), "cells": cells, "pooled": pooled, "bars": bars,
-                "tradeDefinition": f"entry at signal close, stop {STOP_ATR} ATR, target {RR_T1}R, exit after {HORIZON} bars; "
-                                   "baseline = entering every bar in the same direction with the same stop/target"}
-
     def detail(self, symbol: str, timeframe: str) -> dict[str, Any] | None:
         read = self.reads.get(symbol, {}).get(timeframe)
         if read is None:

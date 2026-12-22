@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useScanner } from './ScannerTab.jsx';
+import { usePoll } from '../lib/usePoll.js';
 import { SPECS, portfolioHeat, positionSize } from '../lib/risk.js';
 import './scanner.css';
 import './intel.css';
 
-const VIEWS = [['overview', 'Overview'], ['corr', 'Correlation'], ['edge', 'Edge Lab'], ['risk', 'Risk desk']];
 const pct1 = (x) => (x == null ? '—' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
 const sgn = (x, d = 2) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(d)}`);
 const money = (x) => (x == null || !Number.isFinite(x) ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: x >= 100 ? 0 : 2 }));
@@ -20,27 +20,6 @@ const STORE = 'omnicee.riskdesk.v1';
 const loadRisk = () => {
   try { return { balance: 10000, riskPct: 1, ...(JSON.parse(localStorage.getItem(STORE) || '{}')) }; } catch (_) { return { balance: 10000, riskPct: 1 }; }
 };
-
-/** Polls an endpoint on an interval; keeps the last good value if a poll fails. */
-function usePoll(fetcher, path, everyMs, enabled = true) {
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState(null);
-  useEffect(() => {
-    if (!enabled || !path) return undefined;
-    let dead = false;
-    setData(null);
-    const go = async () => {
-      try {
-        const j = await fetcher(path, 20000);
-        if (!dead) { setData(j); setErr(null); }
-      } catch (e) { if (!dead && !e?.soft) setErr(String(e?.message || e)); }
-    };
-    go();
-    const id = setInterval(go, everyMs);
-    return () => { dead = true; clearInterval(id); };
-  }, [fetcher, path, everyMs, enabled]);
-  return { data, err };
-}
 
 /* ---------------------------------------------------------------- overview */
 function SessionStrip({ s, asOf, now }) {
@@ -168,153 +147,6 @@ function Vol({ vol, labelOf }) {
   );
 }
 
-/* ------------------------------------------------------------- correlation */
-const corrColor = (r) => (r == null ? 'transparent' : r >= 0 ? `rgba(86,199,168,${Math.min(0.85, Math.abs(r) * 0.85)})` : `rgba(238,117,102,${Math.min(0.85, Math.abs(r) * 0.85)})`);
-
-function Correlation({ corr, labelOf }) {
-  if (!corr?.symbols?.length) return <div className="sc-empty">Not enough overlapping history to compute correlations yet.</div>;
-  const { symbols, matrix } = corr;
-  return (
-    <div className="in-stack">
-      <section className="in-card" aria-label="Correlation matrix">
-        <header className="in-cardhead"><b>Return correlation</b><small className="sc-dimtxt">last {corr.lookback} hourly bars</small></header>
-        <div className="in-matrixwrap">
-          <table className="in-matrix">
-            <thead><tr><th scope="col" />{symbols.map((s) => <th key={s} scope="col">{labelOf(s)}</th>)}</tr></thead>
-            <tbody>
-              {symbols.map((a, i) => (
-                <tr key={a}>
-                  <th scope="row">{labelOf(a)}</th>
-                  {symbols.map((b, j) => (
-                    <td key={b} style={{ background: corrColor(matrix[i][j]) }} title={`${a} vs ${b}: ${matrix[i][j] ?? 'not enough overlap'}`}>
-                      {matrix[i][j] == null ? '·' : i === j ? '' : matrix[i][j].toFixed(2)}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="sc-fine">Green = move together, red = move opposite. Only bars where both markets traded are compared, so weekend crypto does not distort FX.</p>
-      </section>
-      <section className="in-card" aria-label="Concentration warnings">
-        <header className="in-cardhead"><b>What this means for your book</b></header>
-        {corr.clusters.length === 0 && corr.notable.length === 0
-          ? <p className="sc-fine">No pair is strongly correlated right now: positions in different markets are reasonably independent bets.</p>
-          : (
-            <>
-              {corr.clusters.map((c) => <p key={c.join()} className="in-warn"><b>{c.map(labelOf).join(' + ')}</b> are effectively the same bet right now (|r| ≥ 0.7). Holding them together multiplies risk instead of spreading it.</p>)}
-              <ul className="in-pairs">
-                {corr.notable.map((p) => (
-                  <li key={`${p.a}${p.b}`}><b>{labelOf(p.a)} / {labelOf(p.b)}</b><span className={p.r >= 0 ? 'sc-pos' : 'sc-neg'}>{sgn(p.r)}</span><small>{p.n} bars</small></li>
-                ))}
-              </ul>
-            </>
-          )}
-      </section>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------- edge lab */
-const VERDICT = { supportive: ['Edge', 'good'], mixed: ['Mixed', 'warn'], unsupported: ['No edge', 'bad'], insufficient: ['Too few', 'dim'] };
-
-function EdgeLab({ fetcher, labelOf }) {
-  const [tf, setTf] = useState('H1');
-  const [side, setSide] = useState('L');
-  const [sel, setSel] = useState(null);
-  const { data, err } = usePoll(fetcher, `/api/edge-matrix?timeframe=${tf}`, 60000);
-  const { data: fdr } = usePoll(fetcher, '/api/edge', 60000);
-  // cells that survive the false-discovery test AND are stable across both halves of history
-  const survivors = useMemo(() => new Set((fdr?.cells || []).filter((c) => c.survivor).map((c) => `${c.symbol}|${c.setup}|${c.direction}|${c.timeframe}`)
-    .concat((fdr?.pooled || []).filter((c) => c.survivor).map((c) => `*|${c.setup}|${c.direction}|${c.timeframe}`))), [fdr]);
-  const proof = (sym, setup) => ({ survivor: survivors.has(`${sym}|${setup}|${side === 'L' ? 'BUY' : 'SELL'}|${tf}`),
-    row: (fdr?.cells || []).find((c) => c.symbol === (sym === '*' ? 'ALL' : sym) && c.setup === setup && c.direction === (side === 'L' ? 'BUY' : 'SELL') && c.timeframe === tf)
-      || (sym === '*' ? (fdr?.pooled || []).find((c) => c.setup === setup && c.direction === (side === 'L' ? 'BUY' : 'SELL') && c.timeframe === tf) : null) });
-  if (err) return <div className="sc-banner" role="alert">Edge Lab unavailable: {err}</div>;
-  const cell = (c) => c?.[side];
-  const detail = sel ? (sel.symbol === '*' ? data?.pooled?.[sel.setup] : data?.cells?.[sel.symbol]?.[sel.setup])?.[side] : null;
-  const setupLabel = data?.setups?.find((s) => s.key === sel?.setup)?.label;
-  return (
-    <div className="in-stack">
-      <div className="sc-bar">
-        <div className="sc-seg" role="group" aria-label="Timeframe">
-          {(data?.timeframes || ['M15', 'H1', 'H4', 'D1']).map((x) => <button key={x} type="button" aria-pressed={x === tf} className={x === tf ? 'on' : ''} onClick={() => { setTf(x); setSel(null); }}>{x}</button>)}
-        </div>
-        <div className="sc-seg" role="group" aria-label="Direction">
-          {[['L', 'Buy setups'], ['S', 'Sell setups']].map(([k, l]) => <button key={k} type="button" aria-pressed={k === side} className={k === side ? 'on' : ''} onClick={() => setSide(k)}>{l}</button>)}
-        </div>
-      </div>
-      {fdr?.family && (
-        <section className="in-card in-fdr" aria-label="Multiple-testing check">
-          <header className="in-cardhead"><b>How much of this is luck?</b></header>
-          <p className="sc-fine"><b>{fdr.family.tested}</b> setup/market/timeframe combinations have enough history to test. <b>{fdr.family.looksGood}</b> look good on their own, but testing that many guarantees some look good by chance. Only <b className={fdr.family.survivors ? 'sc-pos' : 'sc-neg'}>{fdr.family.survivors}</b> survive a false-discovery correction and stay positive in both halves of history (marked ★).</p>
-          <p className="sc-fine">{fdr.disclosure}</p>
-        </section>
-      )}
-      {!data ? <div className="sc-empty">Loading the edge study…</div> : data.symbols.length === 0 ? <div className="sc-empty">No history analysed yet for this timeframe.</div> : (
-        <section className="in-card" aria-label="Edge matrix">
-          <div className="in-matrixwrap">
-            <table className="in-edge">
-              <thead><tr><th scope="col">Setup</th>{data.symbols.map((s) => <th key={s} scope="col">{labelOf(s)}</th>)}<th scope="col">All</th></tr></thead>
-              <tbody>
-                {data.setups.map((st) => (
-                  <tr key={st.key}>
-                    <th scope="row">{st.label}</th>
-                    {[...data.symbols, '*'].map((sym) => {
-                      const c = cell(sym === '*' ? data.pooled[st.key] : data.cells[sym]?.[st.key]);
-                      const [, tone] = VERDICT[c?.verdict] || VERDICT.insufficient;
-                      const on = sel?.setup === st.key && sel?.symbol === sym;
-                      const star = proof(sym, st.key).survivor;
-                      return (
-                        <td key={sym}>
-                          <button type="button" className={`in-cell in-v-${tone}${on ? ' on' : ''}`} onClick={() => setSel({ setup: st.key, symbol: sym })}
-                            aria-label={`${st.label} ${sym === '*' ? 'all markets' : sym}: ${c?.n || 0} cases, ${VERDICT[c?.verdict]?.[0] || 'too few'}${star ? ', passes the false-discovery test' : ''}`}>
-                            <b>{c?.n >= 15 ? pct1(c.hitRate) : '·'}{star ? ' ★' : ''}</b><small>{c?.n || 0}</small>
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="in-legend">{Object.values(VERDICT).map(([l, t]) => <span key={l} className={`sc-pill sc-${t}`}>{l}</span>)}<small className="sc-dimtxt">cell = hit rate · number of past cases</small></div>
-        </section>
-      )}
-      {detail && (
-        <section className="in-card in-detail" aria-live="polite">
-          <header className="in-cardhead">
-            <b>{setupLabel} · {side === 'L' ? 'Buy' : 'Sell'} · {sel.symbol === '*' ? 'all markets' : labelOf(sel.symbol)} {tf}</b>
-            <span className={`sc-pill sc-${(VERDICT[detail.verdict] || VERDICT.insufficient)[1]}`}>{(VERDICT[detail.verdict] || VERDICT.insufficient)[0]}</span>
-          </header>
-          {detail.n === 0 ? <p className="sc-fine">This setup never occurred in the loaded history.</p> : (
-            <>
-              <div className="in-kpis">
-                <div><small>Past cases</small><b>{detail.n}</b></div>
-                <div><small>Hit target first</small><b>{pct1(detail.hitRate)}</b></div>
-                <div><small>Random entry</small><b>{pct1(detail.baselineHitRate)}</b></div>
-                <div><small>Avg result</small><b className={detail.expectancyR >= 0 ? 'sc-pos' : 'sc-neg'}>{sgn(detail.expectancyR)}R</b></div>
-              </div>
-              <p className="sc-fine">Likely true hit rate {pct1(detail.ci95?.[0])}–{pct1(detail.ci95?.[1])}. Edge versus random entry: <b className={detail.edgeR >= 0 ? 'sc-pos' : 'sc-neg'}>{sgn(detail.edgeR)}R per trade</b>.
-                {detail.verdict === 'unsupported' && ' History does not back this setup here — the scanner will not rank it highly.'}
-                {detail.verdict === 'insufficient' && ' Too few past cases to judge: treat any signal from it as unproven.'}</p>
-              {(() => {
-                const pr = proof(sel.symbol, sel.setup);
-                if (pr.survivor) return <p className="in-note in-ok">★ Passes the false-discovery test and is positive in both halves of its history{pr.row?.pValue != null ? ` (p = ${pr.row.pValue.toFixed(4)})` : ''}.</p>;
-                if (detail.verdict === 'supportive') return <p className="in-warn">Looks good on its own, but does <b>not</b> survive the false-discovery correction: with this many combinations tested, it may be luck.</p>;
-                return null;
-              })()}
-            </>
-          )}
-        </section>
-      )}
-      <p className="sc-fine">{data?.tradeDefinition}. Most cells will show no edge — that is expected, and it is the point: this lab shows where evidence exists and where it does not, so capital is not committed on hope.</p>
-    </div>
-  );
-}
-
 /* --------------------------------------------------------------- risk desk */
 function RiskDesk({ fetcher, labelOf, corr }) {
   const { snap } = useScanner(fetcher, true, 8000);
@@ -401,39 +233,33 @@ function RiskDesk({ fetcher, labelOf, corr }) {
   );
 }
 
-/* --------------------------------------------------------------------- tab */
-export default function IntelTab({ fetcher, symbols, labelOf = (s) => s, now }) {
-  const [view, setView] = useState('overview');
-  const { data: intel, err } = usePoll(fetcher, '/api/intel', 15000);
+/* ------------------------------------------------------------------ exports */
+const Shell = ({ children }) => <div className="in">{children}</div>;
+
+/** Sessions, risk regime, currency strength, movers and volatility. */
+export function Regime({ fetcher, labelOf = (s) => s, now }) {
+  const { data: intel, error } = usePoll(fetcher, '/api/intel', { everyMs: 15000 });
   const t = now || Date.now();
-  const lab = useCallback((s) => labelOf(s), [labelOf]);
   return (
-    <div className="in">
-      <header className="sc-head">
-        <div>
-          <h1><span className="sc-live" aria-hidden="true" />Market intelligence</h1>
-          <p>Cross-market context the charts alone can't show: sessions, strength, risk appetite, correlation, and where each setup has real historical edge.</p>
+    <Shell>
+      {error && !intel && <div className="sc-banner" role="alert">Market regime unavailable: {error}</div>}
+      {intel && intel.enabled === false && <div className="sc-banner">Market intelligence is switched off on the server.</div>}
+      {!intel && !error && <div className="sc-empty">Loading market regime…</div>}
+      {intel && intel.enabled !== false && (
+        <div className="in-grid">
+          <SessionStrip s={intel.sessions} asOf={intel.asOf} now={t} />
+          <RiskGauge risk={intel.risk} />
+          <Strength strength={intel.strength} />
+          <Movers movers={intel.movers} labelOf={labelOf} />
+          <Vol vol={intel.volatility} labelOf={labelOf} />
         </div>
-      </header>
-      <div className="sc-views in-views" role="tablist" aria-label="Intel views">
-        {VIEWS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} className={view === k ? 'on' : ''} onClick={() => setView(k)}>{l}</button>)}
-      </div>
-      {err && <div className="sc-banner" role="alert">Intel unavailable: {err}</div>}
-      {intel && intel.enabled === false && <div className="sc-banner">Intel is switched off on the server.</div>}
-      {view === 'overview' && (!intel
-        ? <div className="sc-empty">Loading market intelligence…</div>
-        : (
-          <div className="in-grid">
-            <SessionStrip s={intel.sessions} asOf={intel.asOf} now={t} />
-            <RiskGauge risk={intel.risk} />
-            <Strength strength={intel.strength} />
-            <Movers movers={intel.movers} labelOf={lab} />
-            <Vol vol={intel.volatility} labelOf={lab} />
-          </div>
-        ))}
-      {view === 'corr' && (intel ? <Correlation corr={intel.correlation} labelOf={lab} /> : <div className="sc-empty">Loading…</div>)}
-      {view === 'edge' && <EdgeLab fetcher={fetcher} labelOf={lab} />}
-      {view === 'risk' && <RiskDesk fetcher={fetcher} labelOf={lab} corr={intel?.correlation} symbols={symbols} />}
-    </div>
+      )}
+    </Shell>
   );
+}
+
+/** Position sizing for live setups, portfolio heat from correlation, and a manual calculator. */
+export function RiskDeskPanel({ fetcher, labelOf = (s) => s }) {
+  const { data: intel } = usePoll(fetcher, '/api/intel', { everyMs: 30000 });
+  return <Shell><RiskDesk fetcher={fetcher} labelOf={labelOf} corr={intel?.correlation} /></Shell>;
 }

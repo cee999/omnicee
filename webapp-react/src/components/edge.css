@@ -1,0 +1,52 @@
+/* Edge Lab: cards on a phone, a table on a desktop. Same markup, two layouts. */
+.eg { padding: 10px; display: grid; gap: 12px; max-width: 1100px; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.eg-top h2 { margin: 0; font-size: 22px; letter-spacing: -0.02em; color: var(--text); }
+.eg-top p { margin: 2px 0 0; color: var(--textDim); font-size: 13.5px; }
+.eg-verdict { padding: 12px 14px; border-radius: 14px; font-size: 14px; line-height: 1.45; border: 1px solid var(--border); background: var(--panel); color: var(--text); }
+.eg-verdict.good { border-color: rgba(25, 211, 162, 0.5); background: linear-gradient(135deg, rgba(25, 211, 162, 0.12), var(--panel)); }
+.eg-verdict.warn { border-color: rgba(255, 176, 46, 0.5); background: linear-gradient(135deg, rgba(255, 176, 46, 0.1), var(--panel)); }
+.eg-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.eg-tiles div { padding: 10px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); display: grid; gap: 2px; min-width: 0; }
+.eg-tiles small { color: var(--textDim); font-size: 11.5px; line-height: 1.2; }
+.eg-tiles b { font: 700 24px var(--mono, monospace); color: var(--text); } .eg-tiles b.good { color: var(--emerald); } .eg-tiles b.warn { color: var(--gold); }
+.eg-controls { display: grid; gap: 8px; }
+.eg-seg { display: inline-flex; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; width: fit-content; max-width: 100%; }
+.eg-seg button { min-height: 40px; padding: 0 14px; background: transparent; border: 0; color: var(--textDim); font: 600 12.5px var(--mono, monospace); cursor: pointer; }
+.eg-seg button + button { border-left: 1px solid var(--border); }
+.eg-seg button[aria-pressed='true'] { background: var(--gold); color: var(--inkOnAccent); }
+.eg-chips { display: flex; gap: 6px; overflow-x: auto; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+.eg-chips button, .eg-toggle { flex: 0 0 auto; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--textDim); font: 600 12.5px var(--mono, monospace); cursor: pointer; }
+.eg-chips button[aria-pressed='true'], .eg-toggle[aria-pressed='true'] { background: rgba(255, 176, 46, 0.14); color: var(--gold); border-color: var(--gold); }
+.eg-toggle { width: fit-content; }
+.eg-select { display: inline-flex; align-items: center; gap: 8px; color: var(--textDim); font-size: 12.5px; }
+.eg-select select { min-height: 40px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel); color: var(--text); padding: 0 10px; font: 600 13px var(--mono, monospace); }
+.eg-head { display: none; }
+.eg-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.eg-row { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); overflow: hidden; border-left-width: 3px; }
+.eg-row.eg-good { border-left-color: var(--emerald); } .eg-row.eg-warn { border-left-color: var(--gold); } .eg-row.eg-dim { border-left-color: var(--border); }
+.eg-line { width: 100%; text-align: left; background: none; border: 0; color: var(--text); cursor: pointer; padding: 12px; display: grid; gap: 10px; grid-template-columns: repeat(3, minmax(0, 1fr)); min-height: 44px; }
+.eg-id { grid-column: 1 / -1; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; } .eg-id b { font-size: 15px; }
+.eg-side { font: 700 11px var(--mono, monospace); padding: 2px 8px; border-radius: 6px; } .eg-side.buy { color: var(--emerald); background: rgba(25, 211, 162, 0.13); } .eg-side.sell { color: var(--coral); background: rgba(255, 77, 106, 0.13); }
+.eg-where { color: var(--textDim); font: 12px var(--mono, monospace); }
+.eg-bar { grid-column: 1 / -1; position: relative; height: 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); }
+.eg-bar i { position: absolute; top: 0; height: 100%; } .eg-range { background: rgba(110, 168, 255, 0.45); border-radius: 6px; }
+.eg-base { width: 2px; background: var(--coral); top: -3px !important; height: 16px !important; } .eg-dot { width: 10px; margin-left: -5px; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 2px var(--void); }
+.eg-num { display: grid; gap: 1px; font: 600 15px var(--mono, monospace); } .eg-num small { color: var(--textFaint); font: 11px var(--mono, monospace); } .eg-num em { font-style: normal; } .up { color: var(--emerald); } .down { color: var(--coral); }
+.eg-badge { grid-column: 1 / -1; } .eg-badge b { font: 700 11.5px var(--mono, monospace); padding: 3px 10px; border-radius: 999px; border: 1px solid var(--border); display: inline-block; }
+.eg-badge .good { color: var(--emerald); border-color: rgba(25, 211, 162, 0.5); background: rgba(25, 211, 162, 0.1); } .eg-badge .warn { color: var(--gold); border-color: rgba(255, 176, 46, 0.45); } .eg-badge .dim { color: var(--textFaint); }
+.eg-explain { margin: 0; padding: 0 12px 12px; color: var(--textDim); font-size: 13.5px; line-height: 1.55; }
+.eg-empty { text-align: center; padding: 28px 16px; border: 1px dashed var(--border); border-radius: 14px; display: grid; gap: 8px; justify-items: center; color: var(--text); }
+.eg-empty p { margin: 0; color: var(--textDim); font-size: 14px; max-width: 46ch; } .eg-empty button { min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--borderBright); background: var(--panel); color: var(--text); font: 600 13px var(--mono, monospace); cursor: pointer; }
+.eg-skel { display: grid; gap: 8px; } .eg-skel i { height: 84px; border-radius: 14px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.05), transparent) 0 0 / 200% 100%, var(--panel); animation: eg-sk 1.4s linear infinite; }
+@keyframes eg-sk { to { background-position: -200% 0, 0 0; } } .eg-sr { position: absolute; left: -9999px; }
+.eg-more, .eg-foot { margin: 0; color: var(--textFaint); font-size: 12px; line-height: 1.55; }
+@media (min-width: 640px) { .eg { padding: 14px; } .eg-controls { grid-template-columns: auto 1fr; align-items: center; } .eg-chips, .eg-select, .eg-toggle { grid-column: auto; } .eg-tiles b { font-size: 28px; } }
+@media (min-width: 960px) {
+  .eg { padding: 18px; gap: 14px; }
+  .eg-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+  .eg-head, .eg-line { display: grid; grid-template-columns: minmax(190px, 1.3fr) minmax(180px, 1.6fr) 70px 86px 70px 170px; gap: 14px; align-items: center; }
+  .eg-head { padding: 0 15px; color: var(--textFaint); font: 600 11px var(--mono, monospace); text-transform: uppercase; letter-spacing: 0.06em; }
+  .eg-id { grid-column: auto; } .eg-bar { grid-column: auto; } .eg-badge { grid-column: auto; text-align: right; }
+  .eg-num small { display: none; } .eg-num { font-size: 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .eg-skel i { animation: none; } }

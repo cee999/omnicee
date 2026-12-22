@@ -147,16 +147,6 @@ async def intel(request: Request) -> dict[str, Any]:
     return {**await asyncio.to_thread(svc.snapshot), "enabled": True}
 
 
-@router.get("/edge-matrix")
-async def edge_matrix(request: Request, timeframe: str = "H1") -> dict[str, Any]:
-    """Edge Lab heat-map: per market and setup, hit rate vs a random-entry baseline on one timeframe.
-    (/api/edge is the false-discovery-corrected list of which cells survive; the UI overlays the two.)"""
-    sc = getattr(request.app.state, "scanner", None)
-    if sc is None:
-        return {"ok": True, "enabled": False, "cells": {}, "setups": [], "symbols": []}
-    return {**sc.edge_matrix(timeframe.upper()), "enabled": True}
-
-
 @router.get("/scanner/{symbol}")
 async def scanner_symbol(request: Request, symbol: str, timeframe: str = "H1") -> dict[str, Any]:
     """Full read of one chart: levels, reaction odds, forecast band and its open setups."""

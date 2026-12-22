@@ -5,15 +5,15 @@ import {
   ScrollText, ChevronRight, ChevronDown, ChevronLeft,
   TrendingUp, CheckCircle2, XCircle,
   Circle, Zap, Database,
-  Terminal, Newspaper, Radar, Brain,
+  Terminal, Newspaper, Radar,
   Layers, Target,
-  Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download,
-} from 'lucide-react';
+  Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download, Network, FlaskConical } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
-import IntelTab from './components/IntelTab.jsx';
+import MarketsHub from './components/MarketsHub.jsx';
 import NewsDesk from './components/NewsDesk.jsx';
 import { useNewsWire } from './components/NewsTab.jsx';
+import EdgeTab from './components/EdgeTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
@@ -1711,9 +1711,10 @@ function useLiveFeed(authKey) {
 const TABS = [
   { key: 'DASH', label: 'Home', fkey: 'F1', icon: LayoutDashboard },
   { key: 'SCAN', label: 'Scanner', fkey: 'F2', icon: Radar },
-  { key: 'INTEL', label: 'Intel', fkey: 'F3', icon: Brain },
-  { key: 'NEWS', label: 'News', fkey: 'F4', icon: Newspaper },
+  { key: 'MARKETS', label: 'Markets', fkey: 'F3', icon: Network },
+  { key: 'EDGE', label: 'Edge', fkey: 'F4', icon: FlaskConical },
   { key: 'SIGNALS', label: 'Signals', fkey: 'F5', icon: Radio },
+  { key: 'NEWS', label: 'News', fkey: 'F6', icon: Newspaper },
 ];
 
 function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
@@ -2545,8 +2546,9 @@ export default function OmniceeDashboard() {
   const [activeTab, setActiveTab] = useState(() => {
     try {
       const tab = new URLSearchParams(window.location.search).get('tab');
-      if (tab === 'CHARTS' || tab === 'OPPS') return 'SCAN';   // Charts and Opps were replaced by the Scanner
-      if (tab && ['DASH', 'SCAN', 'INTEL', 'NEWS', 'SIGNALS'].includes(tab)) return tab;
+      if (tab === 'CHARTS' || tab === 'OPPS') return 'SCAN';          // Charts and Opps were replaced by the Scanner
+      if (tab === 'INTEL') return 'MARKETS';                           // Intel now lives inside Markets
+      if (tab && ['DASH', 'SCAN', 'MARKETS', 'EDGE', 'SIGNALS', 'NEWS'].includes(tab)) return tab;
     } catch (_) {}
     return 'DASH';
   });
@@ -2706,10 +2708,11 @@ export default function OmniceeDashboard() {
                 onOpenChart={openChart}
               />
             )}
+            {activeTab === 'MARKETS' && <MarketsHub fetcher={omniFetch} labelOf={symLabel} now={feed.now} />}
+            {activeTab === 'EDGE' && <EdgeTab fetcher={omniFetch} labelOf={symLabel} />}
             {activeTab === 'SIGNALS' && (
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
-            {activeTab === 'INTEL' && <IntelTab fetcher={omniFetch} symbols={SYMBOLS} labelOf={symLabel} now={feed.now} />}
             {activeTab === 'NEWS' && <NewsDesk fetcher={omniFetch} labelOf={symLabel} now={feed.now} />}
           </ErrorBoundary>
         </div>
