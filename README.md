@@ -1,243 +1,110 @@
 # OMNICEE
 
-**A trading desk in a web app: it reads the markets, tells you what it sees in plain English, and shows you how much of that is actually proven.**
+**Market intelligence and signal engine for forex, gold, oil, the dollar index and crypto.**
 
-Live: [omnicee.onrender.com](https://omnicee.onrender.com) · Built by **James Yelbert**
+[omnicee.onrender.com](https://omnicee.onrender.com) · Built by **James Yelbert**
 
-OMNICEE watches forex, gold, oil and crypto around the clock. It collects prices and news, runs a team of analysis models over the charts, applies hard risk rules, and presents the result on a phone-first dashboard that also works as a desktop terminal.
+OMNICEE turns live prices, candles, news and positioning data into trade decisions that can be traced and checked. Every approved signal carries its entry, stop, targets, model votes and risk checks. When there is no trade, the system states what is blocking it.
 
-> OMNICEE is decision-support software, not financial advice. Markets carry risk, so paper-trade before using real money.
+## Why it matters
 
----
+- **One desk.** Charts, setups, news, correlations, risk and outcomes sit in one app, on phone or desktop.
+- **Explainable.** Each decision shows which models agreed, which gates passed and why.
+- **Disciplined.** Deterministic risk gates have the final say over every model.
+- **Measured.** Setups are tested against history and the system's own calls are tracked to their result.
+- **Connected.** Signals reach the app, web push, Telegram and MetaTrader 5.
 
-## What you see
-
-| Tab | What it is for |
-|-----|----------------|
-| **Home** | The day at a glance: a live price strip, the scanner's best setups, one line per market, system health and what is coming up. |
-| **Scanner** | Reads every chart on four timeframes for eight setups (trend pullback, range breakout, level rejection, volatility squeeze, exhaustion reversal, liquidity sweep, break and retest, RSI divergence). Each idea shows entry, stop and targets, a grade from A to D, and how that exact setup performed on past data. It also keeps a live record of its own calls. |
-| **Markets** | How the markets relate right now: a correlation grid you can tap to read, dollar strength, how stretched each market is, and warnings when two ideas are really the same bet. |
-| **Edge** | The honesty check. Every setup on every market and timeframe is tested, and only those that survive a multiple-testing correction and are positive in both halves of their history count as proven. It separates real edges from luck. |
-| **Signals** | The engine's formal signals with the full breakdown: which models agreed, which risk gates passed, and the recorded outcomes. |
-| **News** | A live wire of forex, crypto and central-bank headlines from 15 sources, tagged by market and impact, with a breaking strip and per-market headline counts. |
-
-It installs like an app (**Add to Home Screen** on a phone, the install icon in Chrome or Edge on desktop) and every screen is built to fit from a 320px phone to a wide desktop.
-
----
-
-## Principles
-
-These are enforced in code and in tests. They are what make the numbers worth trusting.
-
-1. **Never fabricate a number.** Unknown means empty. There is no placeholder price, no carried-forward value, no made-up default.
-2. **Confidence is calibrated or absent.** A raw score is not a probability. It is only shown as one after enough real outcomes support it.
-3. **Risk gates are final.** No model can override them, and they always state the reason when they block.
-4. **Silence is never an output.** Every analysis returns either a signal or the exact reasons there is none. "Nothing fired" and "something broke" never look the same.
-5. **Evidence carries its uncertainty.** Past results come with a 95% range, a baseline to compare against, and a luck test. Every trade in a study is independent, because a new signal is only counted once the previous one has had its full holding period to resolve.
-6. **No look-ahead.** A signal at bar *i* may only use bars up to *i*. The same function that flags a live setup is replayed over history, and a property test enforces it.
-
-The full rules for contributors are in [`AGENTS.md`](AGENTS.md).
-
----
-
-## How a signal is made
+## The core
 
 ```
-prices + candles ──► regime (trend / range / squeeze) ──► 8 analysis models
-                                                              │
-                                  weighted vote, calibration ◄┘
-                                                              │
-                          risk gates: session, drawdown, correlation, price freshness
-                                                              │
-                      approved signal ──► database ──► app · push · Telegram · MT5
-                                                              │
-                              closed outcomes ──► learning and calibration
+prices, candles, news, calendar, positioning
+        │
+        ▼
+regime (trend and volatility) ─► 8 analysis models ─► weighted consensus
+                                                          │
+                      validation: Monte Carlo, Bayesian, statistical, walk-forward
+                                                          │
+                      risk gates: score, reward to risk, session, drawdown, exposure
+                                                          │
+                          approved signal ─► app, push, Telegram, MT5
+                                                          │
+                          recorded outcomes ─► learning and calibration
 ```
 
-The eight models are SMC structure, multi-timeframe, microstructure, fractal, momentum, volume and open interest, sentiment, and candle patterns. A model that crashes or times out is excluded from the vote and reported, never counted as neutral.
+**Analysis models.** Smart-money structure, multi-timeframe, microstructure, fractal, momentum, volume and open interest, sentiment, and candle patterns. A model that fails or times out is excluded from the vote and reported.
 
-The **Scanner** is a separate, fully deterministic chart reader. Every setup uses one trade definition both live and in its historical study, so the statistics describe exactly the trade shown on the card: entry at the signal close, stop 1.5 ATR away, target 1.5R, abandoned after 24 bars. If stop and target fall inside one bar, the stop is assumed hit first.
+**Scanner.** A deterministic chart reader for trend pullback, range breakout, level rejection, volatility squeeze, exhaustion reversal, liquidity sweep, break and retest, and RSI divergence. Each setup has a grade, entry, stop, targets and its historical record. Scanner setups are chart patterns, separate from engine-approved signals.
 
----
+**Edge Lab.** Tests each setup by market and timeframe, with a correction for multiple testing and a consistency check across both halves of the history.
+
+**Risk engine.** Position sizing, daily loss and drawdown limits, loss-streak protection, correlated-exposure limits and stale-price blocking.
+
+## Design guarantees
+
+1. Unknown values stay empty. Prices and figures are never filled in.
+2. A score is shown as a probability only after calibration on recorded outcomes.
+3. Risk gates cannot be overridden by any model.
+4. A market with no signal reports its reasons.
+5. Live setups and their historical studies use one trade definition: entry at signal close, stop 1.5 ATR, target 1.5R, 24-bar limit, stop assumed first if both fall in one bar.
+6. Signals use only data available at the time, with no look-ahead.
+
+## The app
+
+| Tab | Purpose |
+|-----|---------|
+| Home | Prices, best setups, market status and system health |
+| Scanner | Setups ordered by time, with charts and market bias |
+| Markets | Correlation, dollar strength and market temperature |
+| Edge | Statistical evidence for each setup |
+| Signals | Market watch, approved signals and outcomes |
+| News | Headlines tagged by market and impact |
+
+## MetaTrader 5 execution
+
+[`mt5/OmniceeEA.mq5`](mt5/OmniceeEA.mq5) sends broker prices and balance to the server and **places trades automatically** from eligible signals, with a stop loss and take profit. Only calibrated, recent signals are sent to it. Lot size targets 1% of balance, but the broker's minimum lot can make the real risk higher on small accounts. Test on a demo account first.
+
+To install: copy it to `MQL5/Experts`, compile, allow WebRequest for your server URL, attach it to one chart, and set `InpServerURL` and `InpEASecret` (matching `EA_SECRET`). Adjust `MapSymbol()` to your broker's symbol names.
 
 ## Architecture
 
-```
-┌──────────────────────────────────────────────────────────────┐
-│ webapp-react (Vite + React)  ·  phone-first, installable PWA  │
-└───────────────────────────────┬──────────────────────────────┘
-                                │ REST + Socket.IO
-┌───────────────────────────────▼──────────────────────────────┐
-│ api.app:asgi  ·  one Python service (FastAPI + python-socketio)│
-│   api/            REST routes, auth, static UI, EA bridge      │
-│   orchestrator/   engine loop: feeds → agents → risk → signals │
-│   scanner/        chart reader, event studies, Edge report     │
-└───────┬───────────────────┬───────────────────────┬──────────┘
-        ▼                   ▼                       ▼
-  MongoDB Atlas     MT5 OmniceeEA.mq5       Market data and news
-  signals, users,   live broker prices,     Kraken, Yahoo, Twelve Data,
-  outcomes          balance, approved       Finnhub, TradingView, RSS
-                    trades
-```
+A React and Vite installable web app talks over REST and Socket.IO to a single Python service (FastAPI), with MongoDB for persistence.
 
-One backend, one process. The Node runtime was retired; everything is Python modules at the repo root.
+| Folder | Contents |
+|--------|----------|
+| `agents/`, `ensemble/` | Analysis models, voting, calibration, validation |
+| `orchestrator/`, `engines/`, `risk/` | Live engine, stops and targets, risk rules |
+| `scanner/`, `analytics/`, `backtest/` | Setups, market analytics, historical replay |
+| `feeds/`, `features/` | Data ingestion, indicators, regime detection |
+| `api/`, `services/`, `contracts/` | API, authentication, alerts, data shapes |
+| `webapp-react/`, `mt5/` | Web app and MetaTrader 5 bridge |
 
-```
-agents/        the 8 analysis models; base.py isolates failures, registry.py wires them
-analytics/     Markets tab: correlation, dollar strength, market temperature
-api/           FastAPI + Socket.IO (single ASGI app)
-backtest/      historical replay of the signal pipeline, with costs
-contracts/     the data shapes that cross the API boundary
-engines/       stop/target, trap, compression and cycle engines
-ensemble/      voting, calibration, Monte Carlo / Bayesian / walk-forward checks
-features/      indicators, market structure, two-axis regime classifier
-feeds/         live prices, candle history backfill, news wire, calendar, COT
-orchestrator/  the live engine loop, audit trail, opportunity ranker
-risk/          deterministic gates, position sizing, session and drawdown rules
-scanner/       chart reading, setup studies, Edge Lab statistics
-services/      database, auth, alerts, event bus, crash cache
-mt5/           MetaTrader 5 Expert Advisor
-webapp-react/  the app
-tests/         pytest suite
-docs/          API, go-live checklist, design system
-```
+**Data.** Prices from MT5, Finnhub, Yahoo and TradingView with fallbacks. History from Kraken, Yahoo and Twelve Data. News, calendar and positioning from publisher feeds, Financial Modeling Prep, CFTC and Myfxbook. Check each provider's terms for commercial use.
 
----
-
-## Where the data comes from
-
-| Data | Sources | Notes |
-|------|---------|-------|
-| **Live prices** | MT5 EA (preferred, broker-true bid/ask), Finnhub, Yahoo, TradingView quotes, others as fallbacks | A price older than 90 s blocks analysis. Each price carries its server timestamp, and the UI marks stale ones. |
-| **Candle history** | Kraken then Yahoo (crypto); Yahoo then Twelve Data (forex, gold, oil) | Refilled at start and topped up, so charts and models do not wait days for live ticks. Incomplete rows are dropped, never patched. |
-| **News** | FXStreet, InvestingLive, Investing.com, CoinDesk, Cointelegraph, Decrypt, Federal Reserve, ECB, plus Google News searches per market | Merged, de-duplicated and tagged. If a source is down the rest still show, and the app says how many are reachable. |
-| **Calendar, positioning** | Financial Modeling Prep (calendar, needs `FMP_API_KEY`), CFTC COT, Myfxbook | Shown when the source answers. |
-
-Binance and Deriv streams are optional extras. If your host does not allow them, OMNICEE backs off to a quiet 15 to 60 minute retry and the other sources cover those markets; `DISABLE_DERIV` switches them off entirely. Keyed providers (Finnhub, Twelve Data, FMP) can be moved to paid plans for higher limits and commercial coverage; check each provider's terms for your use.
-
----
-
-## Quick start (local)
+## Run locally
 
 ```bash
 git clone https://github.com/cee999/omnicee.git
 cd omnicee
-cp .env.example .env              # for local use the defaults are enough to start
-
+cp .env.example .env
 python -m venv .venv
-.venv/bin/pip install -r requirements.txt           # Windows: .venv\Scripts\pip
+.venv/bin/pip install -r requirements-dev.txt      # Windows: .venv\Scripts\pip
 npm --prefix webapp-react install
 npm --prefix webapp-react run build
-
-.venv/bin/python -m uvicorn api.app:asgi --port 8000   # run from the repo root
-# open http://localhost:8000
+.venv/bin/python -m uvicorn api.app:asgi --port 8000
 ```
 
-For a hot-reloading frontend run `npm --prefix webapp-react run dev`; it proxies `/api` and `/socket.io` to port 8000.
+Tests: `NODE_ENV=test python -m pytest tests -q`, `ruff check .` and `npm --prefix webapp-react test`.
 
-### Tests
+## Deploy and configure
 
-```bash
-pip install -r requirements-dev.txt
-NODE_ENV=test python -m pytest tests -q          # backend (Windows: set NODE_ENV=test&& ...)
-ruff check .                                     # lint
-npm --prefix webapp-react test                   # frontend
-```
+Deploy with the Render blueprint in [`render.yaml`](render.yaml). Use an always-on plan for round-the-clock monitoring. All settings are listed in [`.env.example`](.env.example).
 
-`NODE_ENV=test` keeps the live engine from starting. Run both suites before every push.
+For production set `MONGODB_URI`, `EA_SECRET`, `OTP_PEPPER`, `SYMBOLS` and an email provider (`BREVO_API_KEY` with `EMAIL_FROM`, or SMTP) for one-time login codes. Keep `EMAIL_AUTH_REQUIRED=true`, and never commit keys.
 
----
+## Documentation
 
-## Deploying (Render)
-
-Use the Blueprint in [`render.yaml`](render.yaml), or create a Web Service by hand:
-
-| Setting | Value |
-|---------|-------|
-| Build | `pip install --no-cache-dir -r requirements.txt && npm --prefix webapp-react install --include=dev && npm --prefix webapp-react run build` |
-| Start | `uvicorn api.app:asgi --host 0.0.0.0 --port $PORT --workers 1` |
-| Health check | `GET /health` (also reports the deployed commit) |
-
-The app footer shows `build <commit>` so you can tell which version a device is running.
-
-**Always on:** set `plan: starter` in `render.yaml` and the service stays awake around the clock.
-
-### Environment variables
-
-Everything is validated once at start-up in [`config.py`](config.py); [`.env.example`](.env.example) lists them all.
-
-**Required in production**
-
-| Variable | Purpose |
-|----------|---------|
-| `MONGODB_URI` | MongoDB Atlas connection string |
-| `EA_SECRET` | Shared secret for the MT5 EA routes (without it those routes may be open) |
-| `SYMBOLS` | Comma list, e.g. `BTCUSDT,ETHUSDT,XAUUSD,USOIL,UUP,EURUSD,GBPUSD,USDJPY` |
-| `OTP_PEPPER` | Secret used to hash login codes (must not be the dev default when email login is on) |
-
-**Login.** Email one-time codes (10 minutes), then a session of about 30 days on that device. `EMAIL_AUTH_REQUIRED` is on by default. Send mail with `BREVO_API_KEY` and `EMAIL_FROM` (a valid address such as `OMNICEE <noreply@yourdomain.com>`, no extra quotes), or with SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`). `APP_ACCESS_TOKEN` is an alternative API token.
-
-**Optional data keys:** `FINNHUB_API_KEY`, `FMP_API_KEY`, `ALPHA_VANTAGE_API_KEY`, `TWELVE_DATA_API_KEY`.
-
-**Alerts:** `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_IDS`; web push is built in.
-
-**Risk and quality:** `MIN_SIGNAL_SCORE` (default 75), `RISK_PCT_PER_TRADE`, `MAX_DAILY_LOSS_PCT`, `MAX_DRAWDOWN_PCT`, `MAX_OPEN_SIGNALS` (default 5), `MAX_CORRELATED_SIGNALS` (default 2), `SIGNAL_MAX_ACTIVE_HOURS` (default 24), `MAX_PRICE_AGE_MS` (default 90000).
-
-**Switches:** `DISABLE_ENGINE` (stateless API only), `DISABLE_SCANNER`, `DISABLE_HISTORY`, `DISABLE_DERIV`, `DISABLE_KRAKEN`, `DISABLE_YAHOO_QUOTES`, `DISABLE_TWELVE_DATA`, `DISABLE_TRADINGVIEW`.
-
-More detail: [`DEPLOY.md`](DEPLOY.md) and [`docs/GO_LIVE.md`](docs/GO_LIVE.md).
+[Deployment](DEPLOY.md) · [Go-live checklist](docs/GO_LIVE.md) · [Partner API](docs/API_V1.md) · [Backtesting](backtest/README.md) · [Design system](docs/DESIGN_SYSTEM.md) · [Contributor guide](AGENTS.md)
 
 ---
 
-## MetaTrader 5 bridge
-
-[`mt5/OmniceeEA.mq5`](mt5/OmniceeEA.mq5) connects a broker account to the server.
-
-1. Copy it into `MQL5/Experts` and compile.
-2. In **Tools → Options → Expert Advisors**, allow WebRequest for your server URL.
-3. Attach it to **one** chart and set `InpServerURL` (your public HTTPS address) and `InpEASecret` (the same value as `EA_SECRET`).
-
-It pushes bid/ask and balance, and polls **approved** signals only (`/api/ea/prices`, `/api/ea/balance`, `/api/ea/signals`). Broker symbol suffixes are mapped in `MapSymbol()`, so adjust it if your broker names differ. `UUP` is shown as **DXY** in the UI.
-
----
-
-## API
-
-The dashboard talks to `/api/*` after login. Useful routes:
-
-| Route | Returns |
-|-------|---------|
-| `GET /health` | Status and deployed commit |
-| `GET /api/market` | Latest price per market, with server tick time |
-| `GET /api/scanner` · `/api/scanner/{symbol}` | Setups, confluence per market, live record · one market's detail |
-| `GET /api/edge` | Edge Lab: per-setup evidence with false-discovery control |
-| `GET /api/market-map` | Correlation, dollar strength, market temperature |
-| `GET /api/news` | The news wire, with source health |
-| `GET /api/signals` · `/api/outcomes` · `/api/stats` | Engine signals, recorded results, summary statistics |
-| `GET /api/candles` | Candle history for one market and timeframe |
-| `GET /api/history-status` | What candle history is loaded and from where |
-
-Read-only, key-authenticated access for partners is under **`/api/v1`**, documented in [`docs/API_V1.md`](docs/API_V1.md). Interactive schema at `/openapi.json`.
-
----
-
-## Backtesting
-
-[`backtest/`](backtest/) replays the signal pipeline on historical bars, paying spread and slippage, filling on the next bar's open, and reporting results in R-multiples with a held-out section. It calls a result **NOT PROVEN** under 30 trades or whenever the 95% range includes zero. See [`backtest/README.md`](backtest/README.md).
-
----
-
-## Security
-
-- Keep `.env`, `EA_SECRET` and API keys out of the repo, and rotate any key that has ever been shared.
-- The server sets a strict content-security policy: scripts load only from the app itself and TradingView's embed.
-- News links are opened only if they are `http(s)`; feed XML is parsed with entity expansion disabled.
-- Use `EMAIL_AUTH_REQUIRED=true` (the default) whenever the URL is shared.
-
----
-
-## Contributing
-
-Several AI agents and people work in this repo. Read [`AGENTS.md`](AGENTS.md) first: it holds the rules, the layout and the mistakes already made once. Run the tests before pushing, and do not delete working code just because a rewrite looks tidier.
-
-Further docs: [`docs/DESIGN_SYSTEM.md`](docs/DESIGN_SYSTEM.md) · [`docs/BLUEPRINT_STATUS.md`](docs/BLUEPRINT_STATUS.md) · [`docs/API_V1.md`](docs/API_V1.md)
+OMNICEE is decision-support software, not financial advice. Trading carries a risk of loss, and past results do not guarantee future ones.
