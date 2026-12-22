@@ -12,7 +12,7 @@ OMNICEE turns live prices, candles, news and positioning data into trade decisio
 - **Explainable.** Each decision shows which models agreed, which gates passed and why.
 - **Disciplined.** Deterministic risk gates have the final say over every model.
 - **Measured.** Setups are tested against history and the system's own calls are tracked to their result.
-- **Connected.** Signals reach the app, web push, Telegram and MetaTrader 5.
+- **Connected.** Signals reach the app, web push and Telegram, and MetaTrader 5 supplies broker prices.
 
 ## The core
 
@@ -26,7 +26,7 @@ regime (trend and volatility) ─► 8 analysis models ─► weighted consensus
                                                           │
                       risk gates: score, reward to risk, session, drawdown, exposure
                                                           │
-                          approved signal ─► app, push, Telegram, MT5
+                          approved signal ─► app, push, Telegram
                                                           │
                           recorded outcomes ─► learning and calibration
 ```
@@ -59,9 +59,9 @@ regime (trend and volatility) ─► 8 analysis models ─► weighted consensus
 | Signals | Market watch, approved signals and outcomes |
 | News | Headlines tagged by market and impact |
 
-## MetaTrader 5 execution
+## MetaTrader 5 bridge
 
-[`mt5/OmniceeEA.mq5`](mt5/OmniceeEA.mq5) sends broker prices and balance to the server and **places trades automatically** from eligible signals, with a stop loss and take profit. Only calibrated, recent signals are sent to it. Lot size targets 1% of balance, but the broker's minimum lot can make the real risk higher on small accounts. Test on a demo account first.
+[`mt5/OmniceeEA.mq5`](mt5/OmniceeEA.mq5) feeds broker prices and account balance to the server. It also contains order execution with a stop loss, take profit, a 1% risk limit and duplicate protection. **Automated execution is not yet active:** the server's signal format still has to be connected to the add-on and tested on a demo account.
 
 To install: copy it to `MQL5/Experts`, compile, allow WebRequest for your server URL, attach it to one chart, and set `InpServerURL` and `InpEASecret` (matching `EA_SECRET`). Adjust `MapSymbol()` to your broker's symbol names.
 

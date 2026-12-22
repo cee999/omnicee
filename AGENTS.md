@@ -249,5 +249,7 @@ Run one uvicorn worker. Two workers means two copies of numpy resident.
 - **No LLM calls in the pipeline.** An LLM in the hot path adds seconds of
   latency and non-determinism to a risk decision. Signal explanation belongs
   *after* the signal exists, as a separate call.
-- **No execution.** The system recommends. It does not place orders. Execution
-  stays behind the MT5 EA bridge with a human in the loop.
+- **No server-side execution.** The server never places orders. `mt5/OmniceeEA.mq5`
+  contains order code with no human confirmation step, but it cannot fire today: it reads
+  `stopLoss` as a number and `/api/ea/signals` sends an object. Do not connect the two
+  without the owner's decision and demo-account testing.

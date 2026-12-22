@@ -180,6 +180,23 @@ double ExtractJsonNumber(string json, string key, int startPos)
 }
 
 //+------------------------------------------------------------------+
+// True if this EA already holds the symbol, or sent the same order recently. The server lists a
+// signal for 10 minutes and the EA polls every few seconds, so without this one signal repeats.
+bool AlreadyTraded(string mt5Symbol, string action)
+{
+   for(int i = PositionsTotal() - 1; i >= 0; i--)
+      if(PositionGetSymbol(i) == mt5Symbol && PositionGetInteger(POSITION_MAGIC) == InpMagicNumber)
+         return true;
+   string key = TradeKey(mt5Symbol, action);
+   return GlobalVariableCheck(key) && (long)TimeLocal() - (long)GlobalVariableGet(key) < 660;
+}
+
+string TradeKey(string mt5Symbol, string action)
+{
+   return "OMNI_" + IntegerToString(InpMagicNumber) + "_" + mt5Symbol + "_" + action;
+}
+
+//+------------------------------------------------------------------+
 bool PlaceTrade(string symbol, string action, double sl, double tp)
 {
    string mt5Symbol = MapSymbol(symbol);
@@ -192,6 +209,9 @@ bool PlaceTrade(string symbol, string action, double sl, double tp)
          return false;
       }
    }
+
+   if(AlreadyTraded(mt5Symbol, action))
+      return false;
 
    double ask = SymbolInfoDouble(mt5Symbol, SYMBOL_ASK);
    double bid = SymbolInfoDouble(mt5Symbol, SYMBOL_BID);
@@ -216,7 +236,7 @@ bool PlaceTrade(string symbol, string action, double sl, double tp)
 
    double entryPrice = (action == "LONG") ? ask : bid;
    double slDistance = MathAbs(entryPrice - sl);
-   if(slDistance <= 0.0 || tickValue <= 0.0 || tickSize <= 0.0)
+   if(slDistance <= 0.0 || tickValue <= 0.0 || tickSize <= 0.0 || lotStep <= 0.0)
    {
       Print("[OMNICEE] Invalid SL distance or tick info for ", symbol);
       return false;
@@ -230,11 +250,18 @@ bool PlaceTrade(string symbol, string action, double sl, double tp)
    double slTicks = slDistance / tickSize;
    double lotSize = riskUSD / (slTicks * tickValue);
    lotSize = MathFloor(lotSize / lotStep) * lotStep;
-   lotSize = MathMax(lotSize, minLot);
+   if(lotSize < minLot)
+   {
+      Print("[OMNICEE] Refusing trade - minimum lot would risk more than 1% on ", mt5Symbol);
+      return false;
+   }
    lotSize = MathMin(lotSize, maxLot);
-   lotSize = NormalizeDouble(lotSize, 2);
+   lotSize = NormalizeDouble(lotSize, 8);
 
    Print("[OMNICEE] ", action, " ", mt5Symbol, " lot=", lotSize, " entry=", entryPrice, " sl=", sl, " tp=", tp);
+
+   // Recorded before sending: an order with an unclear result must not be resent.
+   GlobalVariableSet(TradeKey(mt5Symbol, action), (double)TimeLocal());
 
    bool ok = false;
    if(action == "LONG")
