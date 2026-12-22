@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ScanChart from './ScanChart.jsx';
+import lazyScreen from '../lib/lazyScreen.js';
 import { newsRisk } from './NewsTab.jsx';
 import TradingViewFrame from './terminal/TradingViewFrame.jsx';
 import './scanner.css';
 
+const ScanChart = lazyScreen(() => import('./ScanChart.jsx'));
 const TFS = ['M15', 'H1', 'H4', 'D1'];
 const GRADE_RANK = { A: 4, B: 3, C: 2, D: 1 };
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
@@ -405,7 +406,11 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
         </div>
       </div>
       {engine === 'omni'
-        ? <ScanChart symbol={symbol} timeframe={tf} fetcher={fetcher} detail={detail} opps={snap?.opportunities} selected={sel} theme={theme} height={chartHeight} compact={!wide} />
+        ? (
+          <React.Suspense fallback={<div style={{ height: chartHeight }} className="sc-empty">Loading chart…</div>}>
+            <ScanChart symbol={symbol} timeframe={tf} fetcher={fetcher} detail={detail} opps={snap?.opportunities} selected={sel} theme={theme} height={chartHeight} compact={!wide} />
+          </React.Suspense>
+        )
         : (
           <div className="sc-tv" style={{ height: chartHeight }}>
             <TradingViewFrame symbol={symbol} timeframe={tf} theme={theme} />

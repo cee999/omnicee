@@ -11,16 +11,18 @@ import {
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import SignalsWatch from './components/SignalsWatch.jsx';
-import MarketsHub from './components/MarketsHub.jsx';
-import NewsDesk from './components/NewsDesk.jsx';
 import { useNewsWire } from './components/NewsTab.jsx';
-import EdgeTab from './components/EdgeTab.jsx';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
 import './styles/fit.css';
 import { OutcomesSection } from './components/OutcomesSection.jsx';
 import { errorForResponse } from './lib/http.js';
+import lazyScreen from './lib/lazyScreen.js';
+
+const MarketsHub = lazyScreen(() => import('./components/MarketsHub.jsx'));
+const NewsDesk = lazyScreen(() => import('./components/NewsDesk.jsx'));
+const EdgeTab = lazyScreen(() => import('./components/EdgeTab.jsx'));
 
 const SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'USDJPY', 'USOIL', 'UUP'];
 const SYMBOL_LABEL = { UUP: 'UUP', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
@@ -2720,6 +2722,7 @@ export default function OmniceeDashboard() {
       <div className="flex flex-col flex-1 min-h-0" style={{ minHeight: 0 }}>
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
+            <React.Suspense fallback={<WaitingForBackend label="Opening…" />}>
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
             {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} news={wire.items} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (
@@ -2737,6 +2740,7 @@ export default function OmniceeDashboard() {
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}
             {activeTab === 'NEWS' && <NewsDesk fetcher={omniFetch} labelOf={symLabel} now={feed.now} />}
+            </React.Suspense>
           </ErrorBoundary>
         </div>
         <div className="omni-hide-xs flex items-center justify-center gap-2 py-0.5 border-t font-mono text-[8px] uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--textFaint)' }}>

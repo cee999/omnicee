@@ -253,6 +253,9 @@ async def request_context(request: Request, call_next):
     # The app shell must never be served from a browser's heuristic cache, or a deploy is invisible.
     if request.method == "GET" and request.url.path in ("/", "/index.html", "/sw.js", "/manifest.json", "/manifest.webmanifest"):
         response.headers["cache-control"] = "no-cache"
+    # Built files carry a content hash in their name, so a browser may keep them for good.
+    elif request.method == "GET" and request.url.path.startswith("/assets/") and response.status_code == 200:
+        response.headers["cache-control"] = "public, max-age=31536000, immutable"
     response.headers.setdefault("x-content-type-options", "nosniff")
     response.headers.setdefault("referrer-policy", "strict-origin-when-cross-origin")
     response.headers.setdefault("x-frame-options", "DENY")
