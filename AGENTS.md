@@ -141,6 +141,13 @@ The Node-to-Python migration is **complete and tested** (37 pytest green).
 The frontend (`webapp-react/`) is contract-compatible — same REST paths, same
 Socket.IO path/events.
 
+**2026-12-22 -- Signals watch and scanner timeline.** Signals tab shows every market's verdict
+(`/api/verdicts`) and the latest scanner setups, labelled as not engine-approved. Signal cards now
+read the engine's real fields (`votes`, `engines.*`, `riskPct`). `/api/signals` falls back to an
+in-memory list when the database has nothing. Scanner setups are grouped by age and leave the live
+board after `LIVE_TTL_MS` (`scanner/service.py`); tracking for the record is unaffected. No gate
+or threshold was changed.
+
 **2026-09-21 — Email OTP login fix.** `AuthService.request_otp` no longer
 reports success when Brevo rejects the send. Failed delivery now returns
 `{ok: false, error: "email delivery failed"}` (HTTP 502 at the route) with a

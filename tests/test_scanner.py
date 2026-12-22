@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 import random
+import time
 
 import numpy as np
 
@@ -155,8 +156,9 @@ def test_service_publishes_ranked_opportunities_with_evidence():
     series = {("XAUUSD", "H1"): walk(500, seed=21, drift=0.001), ("XAUUSD", "H4"): walk(500, seed=22, drift=0.001)}
     # make the newest H1 bar a decisive breakout so something is live
     rows = series[("XAUUSD", "H1")]
+    shift = int(time.time() * 1000) // H * H - 2 * H - rows[-1]["time"]
     for r in rows:
-        r["time"] = r["time"] - 800 * H + 0     # keep timestamps in the past, newest bar still "closed"
+        r["time"] += shift                      # recent: the appended bar has just closed, so it is still live
     last = rows[-1]["close"]
     rows.append({"time": rows[-1]["time"] + H, "open": last, "high": last * 1.06, "low": last * 0.999,
                  "close": last * 1.055, "volume": 1.0})

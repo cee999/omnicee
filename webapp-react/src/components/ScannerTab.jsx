@@ -23,6 +23,27 @@ const VERDICT = {
   insufficient: ['Too few past cases', 'dim'],
   unsupported: ['History does not back it', 'bad'],
 };
+const firedAt = (o) => o.signaledAt ?? o.triggeredAt;
+const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const left = (ms) => (ms < 3600000 ? `${Math.max(1, Math.ceil(ms / 60000))}m` : `${Math.round(ms / 3600000)}h`);
+const AGE_GROUPS = [
+  ['Last 15 minutes', 15 * 60000],
+  ['15 to 60 minutes ago', 60 * 60000],
+  ['1 to 4 hours ago', 4 * 3600000],
+  ['Older than 4 hours', Infinity],
+];
+
+/** Newest first, split into age bands. Empty bands are dropped. */
+export function groupByAge(opps, now) {
+  const sorted = [...opps].sort((a, b) => firedAt(b) - firedAt(a) || b.quality - a.quality);
+  let floor = -Infinity;
+  return AGE_GROUPS.map(([label, ceil]) => {
+    const items = sorted.filter((o) => { const age = now - firedAt(o); return age >= floor && age < ceil; });
+    floor = ceil;
+    return { label, items };
+  }).filter((g) => g.items.length);
+}
+
 const BIAS_TONE = { 'STRONG BUY': 'up', BUY: 'up', NEUTRAL: 'flat', SELL: 'down', 'STRONG SELL': 'down' };
 
 /* ------------------------------------------------------------------ hooks */
@@ -150,7 +171,8 @@ function Card({ o, active, onPick, now }) {
         <span className={`sc-grade sc-g${o.grade}`} title={`Quality ${o.quality}/100`}>{o.grade}</span>
         <span className="sc-headtext">
           <strong>{buy ? 'BUY' : 'SELL'} {o.symbol} <em>{o.timeframe}</em></strong>
-          <small>{o.setupLabel} · {o.confirmed ? 'candle closed' : 'forming'} · {agoS(o.triggeredAt, now)}</small>
+          <small>{o.setupLabel} · {o.confirmed ? 'candle closed' : 'forming'}</small>
+          <small>{clock(firedAt(o))} · {agoS(firedAt(o), now)}{o.expiresAt ? ` · clears in ${left(o.expiresAt - now)}` : ''}</small>
         </span>
         <span className="sc-q"><b>{o.quality}</b><small>/100</small></span>
       </button>
@@ -274,6 +296,7 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
   const [engine, setEngine] = useState('omni');        // omni | tv
   const [minGrade, setMinGrade] = useState('C');
   const [side, setSide] = useState('ALL');
+  const [order, setOrder] = useState('time');          // time | quality
   const [sel, setSel] = useState(null);
   const [detail, setDetail] = useState(null);
   const [toast, closeToast] = useNewSetupAlert(snap);
@@ -301,12 +324,13 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
     (snap?.opportunities || []).forEach((o) => { c[o.grade] += 1; });
     return c;
   }, [snap]);
+  const t = now || Date.now();
+  const groups = order === 'time' ? groupByAge(opps, t) : [{ label: null, items: opps }];
   const symbolOpps = useMemo(() => (snap?.opportunities || []).filter((o) => o.symbol === symbol), [snap, symbol]);
 
   const pick = useCallback((o) => { setSymbol(o.symbol); setTf(o.timeframe); setSel(o); setEngine('omni'); if (!wide) setView('chart'); }, [setSymbol, wide]);
   const pickMarket = useCallback((s) => { setSymbol(s); setSel(null); if (!wide) setView('chart'); }, [setSymbol, wide]);
 
-  const t = now || Date.now();
   const stale = snap && t - snap.updatedAt > 60000;
   const read = detail?.read;
   const bias = snap?.confluence?.[symbol];
@@ -329,8 +353,6 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
 
   const setupsPanel = (
     <section className="sc-panel" aria-label="Live setups">
-      <BiasStrip confluence={snap?.confluence} symbols={symbols} labelOf={labelOf} symbol={symbol} onPick={pickMarket} />
-      <RecordPanel record={snap?.record} />
       <div className="sc-bar">
         <div className="sc-seg" role="group" aria-label="Minimum grade">
           {['A', 'B', 'C', 'D'].map((g) => <button key={g} type="button" aria-pressed={g === minGrade} className={g === minGrade ? 'on' : ''} onClick={() => setMinGrade(g)}>{g === 'D' ? 'All' : `${g}+`}</button>)}
@@ -339,8 +361,21 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
           {[['ALL', 'Both'], ['BUY', 'Buy'], ['SELL', 'Sell']].map(([k, l]) => <button key={k} type="button" aria-pressed={k === side} className={k === side ? 'on' : ''} onClick={() => setSide(k)}>{l}</button>)}
         </div>
       </div>
+      <div className="sc-bar">
+        <div className="sc-seg" role="group" aria-label="Sort setups">
+          {[['time', 'Newest'], ['quality', 'Best quality']].map(([k, l]) => <button key={k} type="button" aria-pressed={k === order} className={k === order ? 'on' : ''} onClick={() => setOrder(k)}>{l}</button>)}
+        </div>
+      </div>
       {opps.length === 0 && snap && <div className="sc-empty">No setups match this filter right now. The scanner re-reads every chart every few seconds and will alert you the moment one forms.</div>}
-      <div className="sc-list">{opps.map((o) => <Card key={o.id} o={o} active={sel?.id === o.id} onPick={pick} now={t} />)}</div>
+      {groups.map((g) => (
+        <div key={g.label || 'all'} className="sc-group">
+          {g.label && <h2 className="sc-grouphead">{g.label} <small>{g.items.length}</small></h2>}
+          <div className="sc-list">{g.items.map((o) => <Card key={o.id} o={o} active={sel?.id === o.id} onPick={pick} now={t} />)}</div>
+        </div>
+      ))}
+      {snap?.expired > 0 && <p className="sc-fine">{snap.expired} older setup{snap.expired > 1 ? 's' : ''} cleared from this list. Confirmed ones are still tracked in the record below.</p>}
+      <BiasStrip confluence={snap?.confluence} symbols={symbols} labelOf={labelOf} symbol={symbol} onPick={pickMarket} />
+      <RecordPanel record={snap?.record} />
     </section>
   );
 

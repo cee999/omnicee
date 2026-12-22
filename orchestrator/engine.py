@@ -181,6 +181,8 @@ class Orchestrator:
         self._lifecycle_seeded = False
         # The latest one-line answer per symbol; every configured symbol gets one each cycle.
         self.verdicts: dict[str, dict[str, Any]] = {}
+        # Signals announced since boot, newest first. Serves the history when MongoDB cannot.
+        self.recent_signals: deque[dict[str, Any]] = deque(maxlen=200)
         self._pending_outcomes: list[dict[str, Any]] = []  # auto outcomes the store refused, retried
         # Latest MT5 EA account sync (balance/equity) — makes gates and sizing
         # run on the real account. None until the EA pushes /api/ea/balance.
@@ -623,6 +625,7 @@ class Orchestrator:
                 self.audit.record({"kind": "signal_repeat", "symbol": symbol, "action": final_action,
                                    "activeSignalId": repeat.signal_id, "score": round(score, 1)})
                 return sig_doc
+            self.recent_signals.appendleft(sig_doc)
             await self.bus.emit("signal", sig_doc)
             if self.db:
                 await asyncio.to_thread(self.db.save_signal, sig_doc)  # blocking Mongo write

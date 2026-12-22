@@ -10,6 +10,7 @@ import {
   Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download, Network, FlaskConical } from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
+import SignalsWatch from './components/SignalsWatch.jsx';
 import MarketsHub from './components/MarketsHub.jsx';
 import NewsDesk from './components/NewsDesk.jsx';
 import { useNewsWire } from './components/NewsTab.jsx';
@@ -158,7 +159,11 @@ function copySignalExport(s) {
 
 function normalizeSignal(s) {
   const action = normalizeDirection(s.action || s.direction);
-  const agents = Array.isArray(s.agents || s.agentBreakdown) ? (s.agents || s.agentBreakdown) : [];
+  // The engine sends `votes` (signed score, -1..1); older payloads sent `agents` (0..100).
+  const voted = Array.isArray(s.votes) ? s.votes.map(v => ({ ...v, score: Math.abs(Number(v.score) || 0) * 100 })) : null;
+  const listed = s.agents || s.agentBreakdown || voted;
+  const agents = Array.isArray(listed) ? listed : [];
+  const engines = s.engines || {};
   const normalizedAgents = agents.map(a => ({ ...a, direction: normalizeDirection(a.direction) }));
   const agreeCount = s.agreeCount != null
     ? s.agreeCount
@@ -174,9 +179,21 @@ function normalizeSignal(s) {
     entry: priceFrom(s.entry, Number.isFinite(currentPrice) ? currentPrice : null),
     stopLoss: priceFrom(s.stopLoss),
     targets: normalizeTargets(s.targets),
-    gate: s.gate || { status: 'pending', checklist: {} },
+    gate: s.gate || (engines.institutionalGates
+      ? { ...engines.institutionalGates, checklist: {} }
+      : { status: 'pending', checklist: {} }),
+    validation: s.validation || (engines.monteCarlo ? {
+      monteCarlo: {
+        ...engines.monteCarlo,
+        winProbability: engines.monteCarlo.winProbability == null ? null : Math.round(engines.monteCarlo.winProbability * 100),
+      },
+      bayesian: engines.bayesian,
+      statistical: engines.statistical,
+      walkForward: engines.walkForward,
+    } : null),
     regime: s.regime || { regime: 'UNKNOWN' },
-    risk: s.risk || { effectiveRisk: 0, maxLoss: 0, note: 'Awaiting risk evaluation' },
+    // Unknown stays unknown: never show a made-up 0% risk.
+    risk: s.risk || { effectiveRisk: s.riskPct ?? null, maxLoss: null, note: null },
     agents: normalizedAgents,
     agreeCount,
     status: (action === 'BUY' || action === 'SELL') ? 'FIRE' : 'WAIT',
@@ -2088,9 +2105,7 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
       return true;
     });
     return list.slice().sort((a, b) => {
-      const fa = isFireAction(a.action) ? 0 : 1;
-      const fb = isFireAction(b.action) ? 0 : 1;
-      return fa - fb || signalScore(b) - signalScore(a) || (b.timestamp || 0) - (a.timestamp || 0);
+      return (b.timestamp || 0) - (a.timestamp || 0) || signalScore(b) - signalScore(a);
     });
   }, [signals, desk, onlyFire]);
   const fireCount = (signals || []).filter(s => isFireAction(s.action)).length;
@@ -2155,10 +2170,13 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
         })}
       </div>
 
+      <SignalsWatch fetcher={omniFetch} symbols={deskSymbols} labelOf={symLabel} enabled={mode === 'live'} onOpenChart={onOpenChart} />
+
+      <h2 className="sw-title">Approved signals, newest first</h2>
       {filtered.length === 0 ? (
         <div className="omni-panel p-8 text-[14px] text-center leading-relaxed" style={{ color: 'var(--textDim)' }}>
-          No signals right now. The engine only issues one when a market clears every check.
-          Open Home to see how close each market is and what is holding it back.
+          No approved signals yet. The engine only issues one when a market clears every check.
+          The market watch above shows how close each one is.
         </div>
       ) : (
         <div className="omni-signals-list">
@@ -2239,7 +2257,11 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
                         <div className="font-mono text-[9px] uppercase mb-2" style={{ color: 'var(--textFaint)' }}>Institutional gates</div>
                         <div className="space-y-1.5">
                           {Object.keys(checklist).length === 0 ? (
-                            <div className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>Awaiting gate evaluation.</div>
+                            <div className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>
+                              {s.gate?.failures?.length ? s.gate.failures.join('; ')
+                                : s.gate?.approved ? ['All gates passed', ...(s.gate.warnings || [])].join('; ')
+                                  : 'Awaiting gate evaluation.'}
+                            </div>
                           ) : Object.entries(checklist).map(([k, ok]) => (
                             <div key={k} className="flex items-center gap-2 font-mono text-[10px]" style={{ color: ok ? 'var(--textDim)' : 'var(--coral)' }}>
                               {ok ? <CheckCircle2 size={12} style={{ color: 'var(--emerald)' }} /> : <XCircle size={12} style={{ color: 'var(--coral)' }} />}
@@ -2248,7 +2270,8 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
                           ))}
                         </div>
                         <div className="mt-2 font-mono text-[10px]" style={{ color: 'var(--textDim)' }}>
-                          Risk: {s.risk?.effectiveRisk ?? '—'}% · max loss ${s.risk?.maxLoss ?? '—'} · {s.risk?.note || '—'}
+                          Risk: {s.risk?.effectiveRisk != null ? `${s.risk.effectiveRisk}%` : '—'}
+                          {s.risk?.maxLoss != null ? ` · max loss $${s.risk.maxLoss}` : ''}{s.risk?.note ? ` · ${s.risk.note}` : ''}
                         </div>
                       </div>
                       <div>
