@@ -43,6 +43,15 @@ TF_MS: dict[str, int] = {
 TF_SECONDS: dict[str, int] = {k: v // 1000 for k, v in TF_MS.items()}
 
 
+BLOCKED_MARKERS = ("HTTP 451", "HTTP 530", "HTTP 403")
+
+
+def looks_blocked(exc: BaseException | str) -> bool:
+    """True when a connection error says the provider refuses this host rather than failing briefly."""
+    text = str(exc)
+    return any(m in text for m in BLOCKED_MARKERS)
+
+
 def build_headers(ua: str) -> dict[str, str]:
     return {"User-Agent": ua}
 
@@ -60,6 +69,23 @@ class FeedStats:
     def mark_ok(self) -> None:
         self.last_ok_ms = time.time() * 1000
         self.connected = True
+        self.blocked = False
+        self.blocked_count = 0
+
+    blocked: bool = False
+    blocked_count: int = 0
+
+    def mark_blocked(self, exc: Exception | str) -> float:
+        """The provider refuses this host (HTTP 451/530/403). Retrying every few seconds cannot help,
+        so say so once and return a long retry delay: 15 min, then 30 min, then hourly."""
+        self.connected = False
+        self.errors += 1
+        self.blocked_count += 1
+        if not self.blocked:
+            self.blocked = True
+            log.warning("feed blocked: %s refuses this host (%s); retrying quietly every 15-60 min. "
+                        "Other sources cover its symbols.", self.name, exc)
+        return float(min(900 * 2 ** (self.blocked_count - 1), 3600))
 
     def mark_error(self, exc: Exception | str | None = None) -> None:
         self.connected = False
@@ -83,6 +109,7 @@ class FeedStats:
             "pollMs": self.poll_ms,
             "errors": self.errors,
             "enabled": self.enabled,
+            "blocked": self.blocked,
         }
 
 

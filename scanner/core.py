@@ -359,7 +359,17 @@ def study_series(ctx: Ctx) -> dict[str, Any]:
     events: dict[str, list[float]] = {}
     for setup, (lg, sh) in masks.items():
         for direction, mask in ((1, lg), (-1, sh)):
-            rs = [r for i in np.flatnonzero(mask) if (r := simulate(ctx, int(i), direction)) is not None]
+            # One trade at a time: a new signal only counts once the previous one has had its full
+            # HORIZON to resolve, so every result in the study is an independent trade.
+            rs: list[float] = []
+            last = -HORIZON
+            for i in np.flatnonzero(mask):
+                if int(i) - last < HORIZON:
+                    continue
+                r = simulate(ctx, int(i), direction)
+                if r is not None:
+                    rs.append(r)
+                    last = int(i)
             events[f"{setup}:{'L' if direction == 1 else 'S'}"] = rs
     base = {"L": [], "S": []}
     for i in range(30, ctx.n - HORIZON, 1):

@@ -1,3 +1,5 @@
+import contextlib
+
 import numpy as np
 import pytest
 
@@ -78,3 +80,25 @@ def test_pooled_view_combines_markets():
 @pytest.mark.parametrize("bad", [0, -1])
 def test_p_value_handles_empty_samples(bad):
     assert p_value(0, bad, 0.3) is None
+
+
+def test_study_events_never_overlap_in_time():
+    """Each counted trade must have its full holding period to itself."""
+    import numpy as np
+
+    from scanner import core
+
+    calls: list[int] = []
+    ctx = type("C", (), {})()
+    masks = {"x": (np.array([True] * 100), np.zeros(100, dtype=bool))}
+    orig_masks, orig_sim = core.signal_masks, core.simulate
+    core.signal_masks = lambda c: masks
+    core.simulate = lambda c, i, d: (calls.append(i) or 1.0) if d == 1 else None
+    try:
+        ctx.n, ctx.t, ctx.c, ctx.atr = 100, np.arange(100), np.ones(100), np.ones(100)
+        with contextlib.suppress(Exception):  # only the event collection matters here
+            core.study_series(ctx)
+    finally:
+        core.signal_masks, core.simulate = orig_masks, orig_sim
+    longs = [i for i in calls if i is not None]
+    assert longs[:4] == [0, core.HORIZON, 2 * core.HORIZON, 3 * core.HORIZON]

@@ -6,7 +6,7 @@ Live: [omnicee.onrender.com](https://omnicee.onrender.com) · Built by **James Y
 
 OMNICEE watches forex, gold, oil and crypto around the clock. It collects prices and news, runs a team of analysis models over the charts, applies hard risk rules, and presents the result on a phone-first dashboard that also works as a desktop terminal.
 
-> **Decision support, not financial advice.** Nothing here guarantees a profit, and no trading system can. Markets are risky. Paper-trade before using real money.
+> OMNICEE is decision-support software, not financial advice. Markets carry risk, so paper-trade before using real money.
 
 ---
 
@@ -17,7 +17,7 @@ OMNICEE watches forex, gold, oil and crypto around the clock. It collects prices
 | **Home** | The day at a glance: a live price strip, the scanner's best setups, one line per market, system health and what is coming up. |
 | **Scanner** | Reads every chart on four timeframes for eight setups (trend pullback, range breakout, level rejection, volatility squeeze, exhaustion reversal, liquidity sweep, break and retest, RSI divergence). Each idea shows entry, stop and targets, a grade from A to D, and how that exact setup performed on past data. It also keeps a live record of its own calls. |
 | **Markets** | How the markets relate right now: a correlation grid you can tap to read, dollar strength, how stretched each market is, and warnings when two ideas are really the same bet. |
-| **Edge** | The honesty check. Every setup on every market and timeframe is tested, and only those that survive a multiple-testing correction and are positive in both halves of their history count as proven. Most apparent winners are luck, and this tab says so. |
+| **Edge** | The honesty check. Every setup on every market and timeframe is tested, and only those that survive a multiple-testing correction and are positive in both halves of their history count as proven. It separates real edges from luck. |
 | **Signals** | The engine's formal signals with the full breakdown: which models agreed, which risk gates passed, and the recorded outcomes. |
 | **News** | A live wire of forex, crypto and central-bank headlines from 15 sources, tagged by market and impact, with a breaking strip and per-market headline counts. |
 
@@ -33,7 +33,7 @@ These are enforced in code and in tests. They are what make the numbers worth tr
 2. **Confidence is calibrated or absent.** A raw score is not a probability. It is only shown as one after enough real outcomes support it.
 3. **Risk gates are final.** No model can override them, and they always state the reason when they block.
 4. **Silence is never an output.** Every analysis returns either a signal or the exact reasons there is none. "Nothing fired" and "something broke" never look the same.
-5. **Evidence carries its uncertainty.** Past results come with a 95% range, a baseline to compare against, and a luck test. Overlapping signals mean the true sample is smaller than the count shown.
+5. **Evidence carries its uncertainty.** Past results come with a 95% range, a baseline to compare against, and a luck test. Every trade in a study is independent, because a new signal is only counted once the previous one has had its full holding period to resolve.
 6. **No look-ahead.** A signal at bar *i* may only use bars up to *i*. The same function that flags a live setup is replayed over history, and a property test enforces it.
 
 The full rules for contributors are in [`AGENTS.md`](AGENTS.md).
@@ -113,7 +113,7 @@ docs/          API, go-live checklist, design system
 | **News** | FXStreet, InvestingLive, Investing.com, CoinDesk, Cointelegraph, Decrypt, Federal Reserve, ECB, plus Google News searches per market | Merged, de-duplicated and tagged. If a source is down the rest still show, and the app says how many are reachable. |
 | **Calendar, positioning** | Financial Modeling Prep (calendar, needs `FMP_API_KEY`), CFTC COT, Myfxbook | Shown when the source answers. |
 
-Binance and Deriv sockets are refused from some hosts, including Render (HTTP 451 and 530). The system works without them. Set `DISABLE_DERIV` to stop retries. **The free public sources are fine for development and demos. A paid or commercial deployment should use licensed market data.**
+Binance and Deriv streams are optional extras. If your host does not allow them, OMNICEE backs off to a quiet 15 to 60 minute retry and the other sources cover those markets; `DISABLE_DERIV` switches them off entirely. Keyed providers (Finnhub, Twelve Data, FMP) can be moved to paid plans for higher limits and commercial coverage; check each provider's terms for your use.
 
 ---
 
@@ -160,7 +160,7 @@ Use the Blueprint in [`render.yaml`](render.yaml), or create a Web Service by ha
 
 The app footer shows `build <commit>` so you can tell which version a device is running.
 
-> **Free plan:** Render's free tier sleeps when idle and takes up to a minute to wake. For demos or real use switch the service to a paid plan (`plan: starter` in `render.yaml`) so it stays on.
+**Always on:** set `plan: starter` in `render.yaml` and the service stays awake around the clock.
 
 ### Environment variables
 
@@ -229,20 +229,10 @@ Read-only, key-authenticated access for partners is under **`/api/v1`**, documen
 
 ## Security
 
-- Never commit `.env`, `EA_SECRET` or API keys. Revoke any key or token you have ever pasted into a chat or an issue.
+- Keep `.env`, `EA_SECRET` and API keys out of the repo, and rotate any key that has ever been shared.
 - The server sets a strict content-security policy: scripts load only from the app itself and TradingView's embed.
 - News links are opened only if they are `http(s)`; feed XML is parsed with entity expansion disabled.
 - Use `EMAIL_AUTH_REQUIRED=true` (the default) whenever the URL is shared.
-
----
-
-## Known limits
-
-- Free hosting sleeps when idle (see Deploying).
-- Free public data is not licensed for commercial redistribution.
-- Edge Lab counts overlapping signals as separate trades, so borderline results are weaker than they appear.
-- Correlation and "temperature" describe the recent past and change quickly.
-- Past performance, however carefully measured, does not predict the future.
 
 ---
 

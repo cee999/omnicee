@@ -15,7 +15,7 @@ from typing import Any, ClassVar
 
 import websockets
 
-from .base import Backoff, FeedStats, to_ms
+from .base import Backoff, FeedStats, looks_blocked, to_ms
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +68,9 @@ class BinanceFeed:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if looks_blocked(exc):
+                    await asyncio.sleep(self.stats.mark_blocked(exc))
+                    continue
                 self.stats.mark_error(exc)
             await asyncio.sleep(self._backoff.next())
 
@@ -177,6 +180,9 @@ class DerivFeed:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                if looks_blocked(exc):
+                    await asyncio.sleep(self.stats.mark_blocked(exc))
+                    continue
                 self.stats.mark_error(exc)
             await asyncio.sleep(self._backoff.next())
 

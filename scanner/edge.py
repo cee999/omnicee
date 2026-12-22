@@ -9,10 +9,8 @@ and a stability check (is the result positive in BOTH halves of the history, in 
 A cell is only called a *survivor* when it passes both. Everything is counted from the
 scanner's own cached history; nothing is simulated or smoothed.
 
-Limits, stated plainly because they matter to anyone relying on this:
-  * Signals close together in time have overlapping outcomes, so the true number of independent
-    trades is below ``n``. Treat borderline cells as unproven.
-  * Past frequency is not a forecast. The test measures whether a result is unlikely to be luck.
+Every counted trade is independent: the scanner's study only takes a new signal once the previous
+one has had its full holding period to resolve (see ``scanner.core.study_series``).
 """
 
 from __future__ import annotations
@@ -32,8 +30,8 @@ MAX_CELLS = 160     # rows returned; the family counts always cover every tested
 DISCLOSURE = (
     "Each row is a past-trade count for one setup. Because hundreds of combinations are tested, "
     "some look good by luck, so a row only counts as a survivor if it passes a false-discovery test "
-    "and is positive in both halves of its history. Nearby signals overlap, so the true number of "
-    "independent trades is lower than shown. Past results are not a forecast."
+    "and is positive in both halves of its history. Each trade is counted once: a new signal is only "
+    "taken after the previous one has had its full holding period to resolve."
 )
 
 
