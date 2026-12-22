@@ -37,6 +37,11 @@ HIGHER_TF = {"M5": "M15", "M15": "H1", "M30": "H4", "H1": "H4", "H4": "D1"}
 TF_WEIGHT = {"M5": 0.3, "M15": 0.6, "M30": 0.8, "H1": 1.0, "H4": 1.5, "D1": 2.0}
 TREND_VALUE = {"UP": 1.0, "DOWN": -1.0, "RANGE": 0.0}
 MAX_CLOSED = 500
+_MIN, _HOUR = 60_000, 3_600_000
+# How long a setup stays on the LIVE board after it fired. Past this the entry price is old news.
+# Expiry only hides the card: the call is still tracked to its stop/target/timeout for the record.
+LIVE_TTL_MS = {"M5": 30 * _MIN, "M15": _HOUR, "M30": 2 * _HOUR, "H1": 4 * _HOUR, "H4": 12 * _HOUR, "D1": 24 * _HOUR}
+DEFAULT_TTL_MS = 4 * _HOUR
 VERDICT_POINTS = {"supportive": 25, "mixed": 10, "insufficient": 0, "unsupported": -20}
 
 
@@ -66,6 +71,8 @@ class ChartScanner:
         self.stats.enabled = bool(self.symbols and self.timeframes)
         self.reads: dict[str, dict[str, dict[str, Any]]] = {}
         self.opps: list[dict[str, Any]] = []
+        self.expired = 0                                    # setups held back from the board last scan
+        self._first_seen: dict[str, int] = {}               # forming setups only: id -> first sighting
         self.updated_at = 0
         self.scan_ms = 0.0
         self._cache: dict[tuple[str, str], dict[str, Any]] = {}
@@ -127,6 +134,28 @@ class ChartScanner:
             parts.append(("Strong level sits before the target", -8))
         score = max(0, min(100, sum(p for _, p in parts)))
         return score, [{"label": a, "points": b} for a, b in parts]
+
+    # ------------------------------------------------------------- lifetime
+    def _stamp(self, opps: list[dict[str, Any]], now_ms: int) -> list[dict[str, Any]]:
+        """Stamp when each setup fired and when it leaves the board; return the ones still live.
+
+        A closed-candle setup is dated from that candle's close, so the age survives a restart.
+        A forming one has no close yet and is dated from when the scanner first saw it.
+        """
+        forming: dict[str, int] = {}
+        live: list[dict[str, Any]] = []
+        for o in opps:
+            tf = o["timeframe"]
+            if o["confirmed"]:
+                at = min(o["triggeredAt"] + TF_MS[tf], now_ms)
+            else:
+                at = forming[o["id"]] = self._first_seen.get(o["id"], now_ms)
+            o["signaledAt"] = at
+            o["expiresAt"] = at + LIVE_TTL_MS.get(tf, DEFAULT_TTL_MS)
+            if o["expiresAt"] > now_ms:
+                live.append(o)
+        self._first_seen = forming
+        return live
 
     # ------------------------------------------------------------ confluence
     def _confluence(self, symbol: str, opps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -289,9 +318,13 @@ class ChartScanner:
                     "trend": read["trend"], "forecast": read["forecast"],
                 })
         opps.sort(key=lambda o: (-o["quality"], o["ageBars"]))
-        self.opps = opps[:80]
+        # Track everything detected (expired or not) so the track record stays unbiased,
+        # then publish only what is still fresh enough to look at.
+        fresh = self._track(opps[:80], now_ms)
+        live = self._stamp(opps, now_ms)
+        self.expired = len(opps) - len(live)
+        self.opps = live[:80]
         self.confluence = {sym: self._confluence(sym, self.opps) for sym in self.reads}
-        fresh = self._track(self.opps, now_ms)
         await self._persist(fresh)
         self.updated_at = now_ms
         self.scan_ms = round((time.time() - t0) * 1000, 1)
@@ -333,7 +366,7 @@ class ChartScanner:
                        for tf, r in tfs.items()} for s, tfs in self.reads.items()}
         return {"ok": True, "updatedAt": self.updated_at, "scanMs": self.scan_ms,
                 "seriesScanned": sum(len(v) for v in self.reads.values()),
-                "timeframes": self.timeframes, "opportunities": self.opps, "reads": compact,
+                "timeframes": self.timeframes, "opportunities": self.opps, "expired": self.expired, "reads": compact,
                 "confluence": self.confluence, "record": self.record()}
 
     def detail(self, symbol: str, timeframe: str) -> dict[str, Any] | None:

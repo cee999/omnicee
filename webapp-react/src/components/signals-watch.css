@@ -1,0 +1,20 @@
+/* Signals tab market watch. Prefixed sw-. Phone first. */
+.sw { display: grid; gap: 8px; min-width: 0; }
+.sw-title { margin: 6px 0 0; font-size: 15px; font-weight: 700; color: var(--text); }
+.sw-note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--textDim); }
+.sw-bad { color: var(--coral); }
+.sw-grid, .sw-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 700px) { .sw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1100px) { .sw-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.sw-card, .sw-list button { font: inherit; color: var(--text); text-align: left; cursor: pointer; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: 100%; }
+.sw-card { height: 100%; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; }
+.sw-SIGNAL, .sw-LIVE { border-color: var(--emerald); }
+.sw-ERROR { border-color: var(--coral); }
+.sw-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+.sw-head span, .sw-sub, .sw-why, .sw-time { font-size: 12px; color: var(--textDim); line-height: 1.4; }
+.sw-bar { height: 4px; border-radius: 4px; background: var(--border); overflow: hidden; }
+.sw-bar i { display: block; height: 100%; background: var(--gold); }
+.sw-SIGNAL .sw-bar i, .sw-LIVE .sw-bar i { background: var(--emerald); }
+.sw-list button { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 44px; padding: 8px 12px; font-size: 12.5px; }
+.sw-up { color: var(--emerald); } .sw-down { color: var(--coral); }
+.sw-card:focus-visible, .sw-list button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

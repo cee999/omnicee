@@ -286,7 +286,17 @@ async def health(request: Request) -> dict[str, Any]:
 async def signals(request: Request, symbol: str | None = None, limit: int = 100) -> dict[str, Any]:
     db = _db(request)
     rows = await asyncio.to_thread(db.get_signals, symbol, limit) if db else []
-    return {"ok": True, "signals": rows, "count": len(rows),
+    source = "database"
+    engine = _engine(request)
+    if not rows and engine is not None:
+        # No database (or it is unreachable): signals that did fire must still be visible.
+        wanted = symbol.upper() if symbol else None
+        kept = [s for s in list(getattr(engine, "recent_signals", ()))
+                if wanted is None or s.get("symbol") == wanted]
+        rows = kept[:max(1, min(200, limit))]
+        if rows:
+            source = "memory"
+    return {"ok": True, "signals": rows, "count": len(rows), "source": source,
             "note": None if rows else "no signals yet — gates may be holding"}
 
 
