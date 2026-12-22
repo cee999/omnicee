@@ -16,6 +16,7 @@ import asyncio
 import logging
 import math
 import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager, suppress
@@ -207,6 +208,28 @@ async def dashboard_auth(request: Request, call_next):
     return await call_next(request)
 
 
+_HOST_RE = re.compile(r"^[A-Za-z0-9.\-]+(:\d{1,5})?$")
+
+
+def _content_security_policy(request: Request) -> str:
+    """What the browser may load and contact.
+
+    Scripts: this app and TradingView's embed loader. Connections: this app, its own websocket, and
+    the one third-party feed the browser reads directly (the weekly economic calendar). No wildcard
+    https: for connections or images, so injected script has nowhere to send data.
+    """
+    host = request.headers.get("host", "")
+    ws = f" wss://{host}" if _HOST_RE.match(host) else ""
+    if not _IS_PROD and _HOST_RE.match(host):
+        ws += f" ws://{host}"
+    return (
+        "default-src 'self'; script-src 'self' https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; font-src 'self' data:; "
+        f"connect-src 'self'{ws} https://nfs.faireconomy.media; "
+        "frame-src https://*.tradingview.com https://*.tradingview-widget.com; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     rid = request.headers.get("x-request-id") or uuid.uuid4().hex[:12]
@@ -235,13 +258,7 @@ async def request_context(request: Request, call_next):
     response.headers.setdefault("x-frame-options", "DENY")
     response.headers.setdefault("permissions-policy", "camera=(), microphone=(), geolocation=()")
     response.headers.setdefault("cross-origin-opener-policy", "same-origin")
-    response.headers.setdefault(
-        "content-security-policy",
-        # TradingView's embed is the one third party allowed: its loader script and its frames.
-        "default-src 'self'; script-src 'self' https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; font-src 'self' data:; connect-src 'self' wss: https:; "
-        "frame-src https://*.tradingview.com https://*.tradingview-widget.com; "
-        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")
+    response.headers.setdefault("content-security-policy", _content_security_policy(request))
     if _IS_PROD:
         response.headers.setdefault("strict-transport-security",
                                     "max-age=31536000; includeSubDomains")
@@ -337,7 +354,7 @@ def run() -> None:  # pragma: no cover - entrypoint
     cfg = get_settings()
     uvicorn.run(
         "api.app:asgi",
-        host="0.0.0.0",
+        host="0.0.0.0",  # nosec B104 - the container must listen on all interfaces behind Render's proxy
         port=int(os.environ.get("PORT", cfg.PORT)),
         log_level=cfg.LOG_LEVEL if cfg.LOG_LEVEL != "warn" else "warning",
         workers=1,

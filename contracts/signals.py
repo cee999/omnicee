@@ -173,7 +173,7 @@ class Signal(BaseModel):
         if not self.signal_id:
             seed = f"{self.symbol}|{self.timeframe}|{self.direction.value}|{self.created_at}"
             object.__setattr__(
-                self, "signal_id", hashlib.sha1(seed.encode()).hexdigest()[:16]
+                self, "signal_id", hashlib.sha1(seed.encode(), usedforsecurity=False).hexdigest()[:16]  # id, not a secret
             )
         if self.levels is not None and self.direction is not Direction.FLAT:
             self.levels.validate_for(self.direction)

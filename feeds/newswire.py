@@ -211,7 +211,7 @@ def build_item(raw: dict[str, Any], source: str, default_cat: str, now_ms: int) 
     age_h = max(0.0, (now_ms - ts) / 3_600_000)
     score = {"high": 6, "medium": 3, "low": 0}[impact] + (4 if age_h < 1 else 2 if age_h < 6 else 0) + min(len(markets), 3)
     return {
-        "id": hashlib.sha1(re.sub(r"\W+", "", title.lower())[:90].encode()).hexdigest()[:12],
+        "id": hashlib.sha1(re.sub(r"\W+", "", title.lower())[:90].encode(), usedforsecurity=False).hexdigest()[:12],
         "headline": title, "summary": raw.get("summary", ""), "source": publisher or source.replace("News: ", ""),
         "feed": source, "url": raw["link"], "datetime": int(ts), "category": category,
         "markets": markets, "symbol": markets[0] if markets else None,

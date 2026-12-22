@@ -70,6 +70,9 @@ class Settings(BaseSettings):
     BREVO_API_KEY: str = ""
     EMAIL_FROM: str = "OMNICEE <noreply@omnicee.app>"
     ALLOW_DEV_OTP: bool = False
+    # Who may sign in. Empty = anyone with a working email (the default). Set either to restrict access.
+    ALLOWED_EMAILS: str = ""
+    ALLOWED_EMAIL_DOMAINS: str = ""
 
     # ---- alerts (web push) ----------------------------------------------
     WEB_PUSH_SUBJECT: str = ""
@@ -255,6 +258,15 @@ class Settings(BaseSettings):
         return self
 
     # ---- derived ---------------------------------------------------------
+    def email_allowed(self, email: str) -> bool:
+        """True when sign-in is open, or the address / its domain is on the allow-list."""
+        emails = {e.strip().lower() for e in self.ALLOWED_EMAILS.split(",") if e.strip()}
+        domains = {d.strip().lower().lstrip("@") for d in self.ALLOWED_EMAIL_DOMAINS.split(",") if d.strip()}
+        if not emails and not domains:
+            return True
+        addr = (email or "").strip().lower()
+        return addr in emails or addr.rpartition("@")[2] in domains
+
     @property
     def symbols(self) -> list[str]:
         return self.SYMBOLS.split(",")

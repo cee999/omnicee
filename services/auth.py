@@ -108,7 +108,9 @@ class AuthService:
 
     # ------------------------------------------------------------ email otp
     def _code_hash(self, email: str, code: str) -> str:
-        return hashlib.sha256(f"{email}:{code}:{self.cfg.OTP_PEPPER}".encode()).hexdigest()
+        """Keyed hash (HMAC-SHA256) of the login code. The pepper never leaves the server, so a
+        leaked database row cannot be brute-forced offline without it."""
+        return hmac.new(self.cfg.OTP_PEPPER.encode(), f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
 
     def _sweep_rate_logs(self, now: float) -> None:
         """Drop expired rate-limit rows so the maps stay bounded under abuse
@@ -127,6 +129,11 @@ class AuthService:
         email = (email or "").strip().lower()
         if not EMAIL_RE.match(email):
             return {"ok": False, "error": "invalid email"}
+        if not self.cfg.email_allowed(email):
+            # Answer exactly as for an allowed address, send nothing, store nothing: the response
+            # must not reveal who is on the list.
+            log.info("sign-in code requested for an address outside the allow-list")
+            return {"ok": True, "message": "code sent", "expiresInSec": 600}
         now = time.time()
         self._sweep_rate_logs(now)
         if now - self._last_otp_sent.get(email, 0) < OTP_COOLDOWN_S:

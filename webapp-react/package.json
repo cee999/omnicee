@@ -15,7 +15,7 @@
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
     "@fontsource-variable/newsreader": "^5.3.1",
-    "@vitejs/plugin-react": "^4.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.4.19",
     "lightweight-charts": "^4.2.3",
     "lucide-react": "^0.383.0",
@@ -25,7 +25,7 @@
     "recharts": "^2.12.7",
     "socket.io-client": "^4.7.5",
     "tailwindcss": "^3.4.4",
-    "vite": "^5.3.1"
+    "vite": "^6.4.6"
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "4.24.0"
@@ -33,7 +33,7 @@
   "devDependencies": {
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
-    "jsdom": "^25.0.1",
-    "vitest": "^2.1.9"
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
   }
 }

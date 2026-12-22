@@ -12,6 +12,7 @@ Rules honoured here:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -22,6 +23,11 @@ from pymongo import ASCENDING, DESCENDING, MongoClient
 log = logging.getLogger(__name__)
 
 MAX_STORED_CANDLES = 500
+
+
+def _token_hash(token: str) -> str:
+    """Sessions are stored as the SHA-256 of the token, so a leaked database cannot be replayed as logins."""
+    return hashlib.sha256(token.encode()).hexdigest()
 
 
 def _now() -> datetime:
@@ -87,6 +93,7 @@ class Database:
             ("users", "email", {"unique": True, "sparse": True}),
             ("email_otps", "expiresAt", {"expireAfterSeconds": 0}),
             ("sessions", "expiresAt", {"expireAfterSeconds": 0}),
+            ("sessions", "tokenHash", {"unique": True, "sparse": True}),
             ("api_keys", "keyId", {"unique": True}),
             ("scan_outcomes", "id", {"unique": True}),
             ("market_snapshots", "createdAt", {"expireAfterSeconds": 3 * 86400}),
@@ -328,7 +335,7 @@ class Database:
         if db is None:
             return False
         try:
-            db.sessions.insert_one({"token": token, "email": email,
+            db.sessions.insert_one({"tokenHash": _token_hash(token), "email": email,
                                     "createdAt": _now(), "expiresAt": _now() + timedelta(days=ttl_days)})
             return True
         except Exception:
@@ -354,7 +361,11 @@ class Database:
         if db is None:
             return None, False
         try:
-            return db.sessions.find_one({"token": token, "expiresAt": {"$gt": _now()}}), True
+            live = {"expiresAt": {"$gt": _now()}}
+            row = db.sessions.find_one({"tokenHash": _token_hash(token), **live})
+            if row is None:  # sessions issued before tokens were hashed at rest stay valid until they expire
+                row = db.sessions.find_one({"token": token, **live})
+            return row, True
         except Exception:
             log.exception("get_session failed")
             return None, False
@@ -364,7 +375,7 @@ class Database:
         if db is None:
             return
         try:
-            db.sessions.delete_one({"token": token})
+            db.sessions.delete_many({"$or": [{"tokenHash": _token_hash(token)}, {"token": token}]})
         except Exception:
             log.exception("delete_session failed")
 
