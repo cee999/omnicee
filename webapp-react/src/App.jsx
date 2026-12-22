@@ -23,7 +23,7 @@ import { OutcomesSection } from './components/OutcomesSection.jsx';
 import { errorForResponse } from './lib/http.js';
 
 const SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'USDJPY', 'USOIL', 'UUP'];
-const SYMBOL_LABEL = { UUP: 'DXY', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
+const SYMBOL_LABEL = { UUP: 'UUP', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
 function symLabel(s) { return SYMBOL_LABEL[s] || s; }
 
 const BASE_PRICE = {
@@ -2092,7 +2092,7 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
     ALL: SYMBOLS,
     GOLD: ['XAUUSD'],
     OIL: ['USOIL'],
-    DXY: ['UUP'],
+    UUP: ['UUP'],
     CRYPTO: ['BTCUSDT', 'ETHUSDT'],
     FX: ['EURUSD', 'GBPUSD', 'USDJPY'],
   };

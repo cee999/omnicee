@@ -123,7 +123,7 @@ def _yahoo(monkeypatch, meta):
 
     async def on_price(*a, **k):
         calls.append((a, k))
-    p = YahooQuotePoller(["XAUUSD"], on_price, poll_ms=5000)
+    p = YahooQuotePoller(["USOIL"], on_price, poll_ms=5000)
     asyncio.run(p.poll())
     return p, calls
 

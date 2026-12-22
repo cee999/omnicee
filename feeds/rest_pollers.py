@@ -55,7 +55,7 @@ class RestPoller:
 
 class YahooQuotePoller(RestPoller):
     name = "yahoo"
-    MAP: ClassVar[dict[str, str]] = {"UUP": "UUP", "USOIL": "CL=F", "XAUUSD": "GC=F", "BTCUSDT": "BTC-USD",
+    MAP: ClassVar[dict[str, str]] = {"UUP": "UUP", "USOIL": "CL=F", "BTCUSDT": "BTC-USD",
                                      "ETHUSDT": "ETH-USD", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "USDJPY": "USDJPY=X"}
 
     def __init__(self, symbols: list[str], on_price: Any, poll_ms: int = 8000) -> None:
@@ -175,12 +175,14 @@ class BiQuotePoller(RestPoller):
             price = float(mid) if mid else (float(bid) if bid else None)
             if not price or price <= 0:
                 continue
-            if row.get("stale") and (row.get("quoteAgeSeconds") or 0) > 600:
+            # Date the quote by its real age so an old one is refused, not stamped "now".
+            age_s = float(row.get("quoteAgeSeconds") or 0)
+            if row.get("stale") and age_s > 300:
                 continue
             self.stats.mark_ok()
             await self.on_price(sym, price, self.name,
                                 bid=float(bid) if bid else None, ask=float(ask) if ask else None,
-                                change=row.get("dayDiffPercent"), ts_ms=now_ms())
+                                change=row.get("dayDiffPercent"), ts_ms=now_ms() - int(age_s * 1000))
 
 
 class TradingViewPoller(RestPoller):
@@ -188,7 +190,7 @@ class TradingViewPoller(RestPoller):
     MARKETS: ClassVar[dict[str, dict[str, Any]]] = {
         # NOTE: the scanner market for OANDA forex is `forex` — `forex-am`
         # returns 404 (verified live). crypto/cfd/america are valid.
-        "forex": {"prefix": "OANDA:", "syms": ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "NZDUSD", "USDCHF"]},
+        "forex": {"prefix": "OANDA:", "syms": ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "NZDUSD", "USDCHF"]},
         "crypto": {"prefix": "BINANCE:", "syms": ["BTCUSDT", "ETHUSDT"]},
         "cfd": {"prefix": "TVC:", "syms": ["USOIL"]},
         "america": {"prefix": "AMEX:", "syms": ["UUP"]},

@@ -11,7 +11,7 @@ const dec = (v) => {
   if (v == null) return '—';
   const n = Number(v);
   const a = Math.abs(n);
-  return n.toFixed(a >= 100 ? 2 : a >= 10 ? 3 : 5);
+  return n.toFixed(a >= 1000 ? 2 : a >= 20 ? 3 : 5);
 };
 const agoS = (ms, now) => {
   const s = Math.max(0, Math.round((now - ms) / 1000));
@@ -176,6 +176,7 @@ function Card({ o, active, onPick, now }) {
         </span>
         <span className="sc-q"><b>{o.quality}</b><small>/100</small></span>
       </button>
+      {o.price != null && <p className="sc-fine sc-now">Price now <b>{dec(o.price)}</b>. Entry is the signal candle’s price, so check the gap and your broker’s quote.</p>}
       <div className="sc-levels">
         <div><small>Entry</small><b>{dec(o.entry)}</b></div>
         <div><small>Stop</small><b className="sc-neg">{dec(o.stop)}</b></div>

@@ -78,7 +78,7 @@ A React and Vite installable web app talks over REST and Socket.IO to a single P
 | `api/`, `services/`, `contracts/` | API, authentication, alerts, data shapes |
 | `webapp-react/`, `mt5/` | Web app and MetaTrader 5 bridge |
 
-**Data.** Prices from MT5, Finnhub, Yahoo and TradingView with fallbacks. History from Kraken, Yahoo and Twelve Data. News, calendar and positioning from publisher feeds, Financial Modeling Prep, CFTC and Myfxbook. Check each provider's terms for commercial use.
+**Data.** Prices from MT5, Finnhub, Yahoo and TradingView with fallbacks. History from Kraken, Yahoo and Twelve Data. Gold is spot (XAUUSD) and its history needs `TWELVE_DATA_API_KEY`. Oil history follows WTI futures. The dollar is tracked through the UUP fund, not the DXY index. News, calendar and positioning from publisher feeds, Financial Modeling Prep, CFTC and Myfxbook. Check each provider's terms for commercial use.
 
 ## Run locally
 

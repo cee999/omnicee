@@ -21,10 +21,11 @@ from typing import Any
 
 from config import Settings
 from services.bus import EventBus
+from services.market_hours import is_open
 from services.persist import Persist
 
 from .base import SOURCE_RANK, TF_MS
-from .quote_guard import QuoteGuard
+from .quote_guard import REFERENCE_SOURCES, QuoteGuard
 
 log = logging.getLogger(__name__)
 
@@ -148,6 +149,9 @@ class FeedManager:
         if price is None or not math.isfinite(price) or price <= 0:  # NaN/inf/non-positive
             return
         symbol = symbol.upper()
+        # The broker's dollar INDEX (about 100) is not the UUP fund (about 28): never mix them.
+        if symbol == "UUP" and source == "mt5_ea":
+            return
         now = int(time.time() * 1000)
         ts = ts_ms or now
         rank = SOURCE_RANK.get(source, 0)
@@ -177,8 +181,11 @@ class FeedManager:
         }
         self.store.last_prices[symbol] = row
         # Aggregate into the smallest tracked timeframes.
+        # Daily reference rates and quotes repeated while a market is shut would draw bars
+        # that never traded, so neither is allowed into the candles.
+        charted = source not in REFERENCE_SOURCES and is_open(symbol, ts) is not False
         for tf in self.cfg.timeframes:
-            if tf in TF_MS:
+            if charted and tf in TF_MS:
                 self.store.update_from_tick(symbol, tf, ts, price, source)
         if now - self._last_market_emit.get(symbol, 0) >= 2000:
             self._last_market_emit[symbol] = now

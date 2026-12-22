@@ -145,3 +145,4 @@
 /* time bands */
 .sc-group { display: grid; gap: 8px; min-width: 0; }
 .sc-grouphead { margin: 0; font-size: 13px; font-weight: 700; color: var(--textDim); border-bottom: 1px solid var(--border); padding-bottom: 5px; display: flex; justify-content: space-between; }
+.sc-now { padding: 0 12px 8px; }

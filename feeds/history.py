@@ -122,9 +122,11 @@ def _td_time(value: Any) -> int | None:
 
 
 async def fetch_twelvedata(pair: str, tf: str, api_key: str) -> list[dict[str, Any]]:
+    # H4 is built from H1 so its bars share the UTC boundaries that live ticks use.
+    interval, size = ("1h", 2000) if tf == "H4" else (_TD_INTERVAL[tf], 500)
     d = await fetch_json(
-        f"https://api.twelvedata.com/time_series?symbol={quote(pair, safe='')}&interval={_TD_INTERVAL[tf]}"
-        f"&outputsize=500&timezone=UTC&apikey={api_key}", timeout=20)
+        f"https://api.twelvedata.com/time_series?symbol={quote(pair, safe='')}&interval={interval}"
+        f"&outputsize={size}&timezone=UTC&apikey={api_key}", timeout=20)
     if d.get("status") == "error":
         raise RuntimeError(f"twelvedata {d.get('code')}: {str(d.get('message'))[:100]}")
     rows = []
@@ -133,15 +135,17 @@ async def fetch_twelvedata(pair: str, tf: str, api_key: str) -> list[dict[str, A
         if t is not None:
             rows.append({"time": t, "open": v.get("open"), "high": v.get("high"),
                          "low": v.get("low"), "close": v.get("close"), "volume": v.get("volume") or 0})
-    return _clean(rows)
+    return aggregate(_clean(rows), TF_MS["H4"]) if tf == "H4" else _clean(rows)
 
 
 # -------------------------------------------------------------------- service
 class HistoryBackfill:
+    # XAUUSD is SPOT gold. It is deliberately not filled from Yahoo's GC=F: that is the COMEX
+    # future, which trades at a different price and put wrong entries and stops on the board.
     name = "history"
     KRAKEN: ClassVar[dict[str, str]] = {"BTCUSDT": "XBTUSD", "ETHUSDT": "ETHUSD"}
     YAHOO: ClassVar[dict[str, str]] = {
-        "BTCUSDT": "BTC-USD", "ETHUSDT": "ETH-USD", "XAUUSD": "GC=F", "USOIL": "CL=F",
+        "BTCUSDT": "BTC-USD", "ETHUSDT": "ETH-USD", "USOIL": "CL=F",
         "UUP": "UUP", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X", "USDJPY": "USDJPY=X"}
     TWELVE: ClassVar[dict[str, str]] = {
         "EURUSD": "EUR/USD", "GBPUSD": "GBP/USD", "USDJPY": "USD/JPY", "XAUUSD": "XAU/USD"}
@@ -149,7 +153,9 @@ class HistoryBackfill:
     def __init__(self, fm: Any, symbols: list[str], timeframes: list[str],
                  twelve_key: str = "", refresh_s: int = 600) -> None:
         self.fm = fm
-        self.symbols = [s for s in symbols if s in self.YAHOO or s in self.KRAKEN]
+        self.symbols = [s for s in symbols
+                        if s in self.YAHOO or s in self.KRAKEN or (twelve_key and s in self.TWELVE)]
+        self._retry_at: dict[tuple[str, str], float] = {}   # spares the paid quota after a failure
         self.timeframes = [t for t in timeframes if t in TF_MS and t in _YAHOO_RANGE]
         self.twelve_key = twelve_key
         self.refresh_s = max(60, refresh_s)
@@ -167,7 +173,9 @@ class HistoryBackfill:
         if symbol in self.YAHOO:
             chain.append(("yahoo", lambda: fetch_yahoo(self.YAHOO[symbol], tf)))
         # Twelve Data costs quota: only when a series is still thin after the free sources.
-        if thin and self.twelve_key and symbol in self.TWELVE:
+        only_source = symbol not in self.YAHOO and symbol not in self.KRAKEN
+        if (thin or only_source) and self.twelve_key and symbol in self.TWELVE \
+                and time.time() >= self._retry_at.get((symbol, tf), 0):
             chain.append(("twelvedata", lambda: fetch_twelvedata(self.TWELVE[symbol], tf, self.twelve_key)))
         return chain
 
@@ -194,6 +202,8 @@ class HistoryBackfill:
                 "updatedAt": int(time.time() * 1000), "error": None}
             self.stats.mark_ok()
             return True
+        if symbol not in self.YAHOO and symbol not in self.KRAKEN and last_err:
+            self._retry_at[(symbol, tf)] = time.time() + 900
         self.coverage.setdefault(symbol, {})[tf] = {
             "bars": len(self.fm.store.get(symbol, tf)), "source": None, "lastBar": None,
             "updatedAt": int(time.time() * 1000), "error": last_err or "no provider available"}

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { usePoll } from '../lib/usePoll.js';
 import './markets.css';
 
-const SHORT = { XAUUSD: 'XAU', BTCUSDT: 'BTC', ETHUSDT: 'ETH', USOIL: 'OIL', EURUSD: 'EUR', GBPUSD: 'GBP', USDJPY: 'JPY', UUP: 'DXY' };
+const SHORT = { XAUUSD: 'XAU', BTCUSDT: 'BTC', ETHUSDT: 'ETH', USOIL: 'OIL', EURUSD: 'EUR', GBPUSD: 'GBP', USDJPY: 'JPY', UUP: 'UUP' };
 const sgn = (x, d = 2) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(d)}%`);
 
 /** What a correlation number means, in a sentence. Pure and unit-tested. */

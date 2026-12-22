@@ -27,7 +27,7 @@ LOOKBACK = 240          # hourly bars used for correlation (10 days)
 HIGH_CORR = 0.7
 
 NAMES = {"XAUUSD": "Gold", "BTCUSDT": "Bitcoin", "ETHUSDT": "Ethereum", "USOIL": "Oil", "EURUSD": "EUR/USD",
-         "GBPUSD": "GBP/USD", "USDJPY": "USD/JPY", "UUP": "Dollar index"}
+         "GBPUSD": "GBP/USD", "USDJPY": "USD/JPY", "UUP": "Dollar ETF (UUP)"}
 # +1 if the pair rises when the dollar rises, -1 if it falls
 USD_SIGN = {"EURUSD": -1, "GBPUSD": -1, "USDJPY": 1}
 

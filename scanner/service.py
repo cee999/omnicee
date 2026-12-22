@@ -15,6 +15,7 @@ import time
 from typing import Any
 
 from feeds.base import TF_MS, FeedStats
+from feeds.quote_guard import MAX_TICK_AGE_MS, REFERENCE_SOURCES
 
 from .core import (
     HORIZON,
@@ -100,6 +101,16 @@ class ChartScanner:
         lp = self.fm.store.last_prices.get(symbol) or {}
         px = lp.get("price")
         return float(px) if isinstance(px, (int, float)) and px > 0 else float(rows[-1]["close"])
+
+    def _quotable(self, symbol: str, now_ms: int) -> bool:
+        """May levels be shown? Not on a last-close placeholder, a daily rate or an old quote."""
+        lp = self.fm.store.last_prices.get(symbol)
+        if not lp:
+            return True
+        source = lp.get("source")
+        if source == "history" or source in REFERENCE_SOURCES:
+            return False
+        return now_ms - (lp.get("atMs") or now_ms) <= MAX_TICK_AGE_MS
 
     def _pool(self) -> dict[tuple[str, str], dict[str, Any]]:
         """Pool outcomes of the same setup across ALL symbols per timeframe (bigger samples)."""
@@ -292,7 +303,7 @@ class ChartScanner:
         opps: list[dict[str, Any]] = []
         for symbol, tf, events, read in raw:
             study = self._cache[(symbol, tf)]["study"]
-            for ev in events:
+            for ev in events if self._quotable(symbol, now_ms) else []:
                 key = f"{ev.setup}:{'L' if ev.direction == 1 else 'S'}"
                 sym_stats = summarize(study["events"].get(key, []), study["base"]["L" if ev.direction == 1 else "S"])
                 pool_stats = pool.get((tf, key)) or summarize([], [])

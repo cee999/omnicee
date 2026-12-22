@@ -30,7 +30,7 @@ int      pollIntervalSec  = 5;
 int      balanceSyncSec   = 60;
 int      priceSyncIntervalSec = 1;
 
-string OmniceeSymbols[] = {"BTCUSDT","ETHUSDT","EURUSD","GBPUSD","USDJPY","XAUUSD","USOIL","UUP"};
+string OmniceeSymbols[] = {"BTCUSDT","ETHUSDT","EURUSD","GBPUSD","USDJPY","XAUUSD","USOIL"};
 
 //+------------------------------------------------------------------+
 string MapSymbol(string omniceeSymbol)
@@ -42,7 +42,6 @@ string MapSymbol(string omniceeSymbol)
    if(omniceeSymbol == "USDJPY")  return "USDJPYm";
    if(omniceeSymbol == "XAUUSD")  return "XAUUSDm";
    if(omniceeSymbol == "USOIL")   return "USOILm";
-   if(omniceeSymbol == "UUP")     return "USDXm";
    return omniceeSymbol;
 }
 

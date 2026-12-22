@@ -906,6 +906,8 @@ async def start_backend(app) -> dict[str, Any]:
         stores = cached.get("candleStores") or {}
         for sym, tfs in stores.items():
             for tf, rows in tfs.items():
+                if sym == "XAUUSD":   # bars cached from the gold future must not come back
+                    rows = [r for r in rows if r.get("source") != "yahoo"]
                 fm.store.seed(sym, tf, rows)
         for sym, row in (cached.get("lastPrices") or {}).items():
             fm.store.last_prices[sym] = row
