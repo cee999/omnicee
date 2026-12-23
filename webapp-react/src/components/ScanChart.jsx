@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createChart, CrosshairMode, LineStyle } from 'lightweight-charts';
 
 // Our own chart, fed by the SAME candles the scanner reads, so what you see is exactly what the
@@ -25,6 +25,7 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
   const api = useRef({});
   const lines = useRef([]);
   const candlesRef = useRef([]);
+  const [empty, setEmpty] = useState(true);
 
   // create once
   useEffect(() => {
@@ -54,7 +55,9 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
     const e50 = chart.addLineSeries({ color: css(el, '--gold', '#E3B04B'), lineWidth: 1, priceLineVisible: false, lastValueVisible: false });
     api.current = { chart, candle, e20, e50 };
     return () => { chart.remove(); api.current = {}; lines.current = []; };
-  }, [height]);
+    // Created once. autoSize follows the container, so a rotate or resize must not rebuild
+    // the chart: a rebuilt one only ever received the last few live candles.
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // theme change -> recolour
   useEffect(() => {
@@ -84,6 +87,7 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
           const precision = px >= 1000 ? 2 : px >= 10 ? 3 : 5;       // gold/BTC 2dp, JPY pairs & ETF 3dp, FX 5dp
           api.current.candle.applyOptions({ priceFormat: { type: 'price', precision, minMove: 10 ** -precision } });
           api.current.candle.setData(rows);
+          setEmpty(false);
           api.current.chart.timeScale().fitContent();
           first = false;
         } else {
@@ -100,6 +104,7 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
       } catch (_) { /* keep last good chart; the next tick retries */ }
     };
     candlesRef.current = [];
+    setEmpty(true);
     api.current.candle?.setData([]);
     load();
     const id = setInterval(load, 4000);
@@ -145,5 +150,11 @@ export default function ScanChart({ symbol, timeframe, fetcher, detail, opps, se
     try { candle.setMarkers(mk); } catch (_) { /* markers need existing bars */ }
   }, [detail, opps, selected, symbol, timeframe, theme, compact]);
 
-  return <div ref={wrap} className="sc-chart" style={{ height }} role="img" aria-label={`${symbol} ${timeframe} chart with scanner overlays`} />;
+  // contain: stops the canvas holding the page wide after a rotate
+  return (
+    <div style={{ position: 'relative', minWidth: 0, contain: 'inline-size' }}>
+      <div ref={wrap} className="sc-chart" style={{ height }} role="img" aria-label={`${symbol} ${timeframe} chart with scanner overlays`} />
+      {empty && <div className="sc-empty" role="status" style={{ position: 'absolute', inset: 0, display: 'grid', placeContent: 'center' }}>Waiting for price history for this market…</div>}
+    </div>
+  );
 }
