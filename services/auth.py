@@ -200,7 +200,8 @@ class AuthService:
                 log.exception("brevo send failed")
         # Dev fallback: no email provider configured. The code is returned to
         # the caller only in non-production (checked by the route).
-        if self.cfg.ALLOW_DEV_OTP or not self.cfg.BREVO_API_KEY:
+        # In production a missing provider is a failure, not a silent "code sent".
+        if self.cfg.ALLOW_DEV_OTP or (not self.cfg.BREVO_API_KEY and self.cfg.NODE_ENV != "production"):
             return "dev"
         return "none"
 

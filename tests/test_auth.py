@@ -246,3 +246,12 @@ def test_recently_verified_session_survives_a_store_outage(monkeypatch):
     service._session_cache[token] = (0.0, email, stale_until)  # fresh window over, grace left
     service.db.session_store_up = False
     assert service.session_email(token) == "desk@example.com"
+
+
+def test_production_without_an_email_provider_reports_failure_not_code_sent():
+    from types import SimpleNamespace
+
+    from services.auth import AuthService
+
+    cfg = SimpleNamespace(BREVO_API_KEY="", ALLOW_DEV_OTP=False, NODE_ENV="production", EMAIL_FROM="x@y.z")
+    assert AuthService(cfg, None)._send_email("a@b.com", "123456") == "none"
