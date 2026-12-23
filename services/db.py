@@ -102,6 +102,7 @@ class Database:
              [("source", ASCENDING), ("symbol", ASCENDING), ("timeframe", ASCENDING)],
              {"unique": True}),
         ]
+        self._drop_legacy_token_index(db)
         for coll_name, keys, opts in plans:
             try:
                 db[coll_name].create_index(keys, **opts)
@@ -113,6 +114,18 @@ class Database:
                 # persistence down.
                 if not self._reuse_matching_index(db[coll_name], keys):
                     log.exception("index setup failed on %s", coll_name)
+
+    @staticmethod
+    def _drop_legacy_token_index(db: Any) -> None:
+        """Sessions are now stored by ``tokenHash`` with no ``token`` field. An old unique index
+        on ``token`` counts every such row as token=null, so only one person could ever sign in."""
+        try:
+            for name, info in db.sessions.index_information().items():
+                if [k for k, _ in info.get("key", [])] == ["token"] and info.get("unique"):
+                    db.sessions.drop_index(name)
+                    log.warning("dropped legacy unique index %s on sessions", name)
+        except Exception:
+            log.exception("could not drop the legacy sessions token index; sign-in may fail")
 
     @staticmethod
     def _reuse_matching_index(coll: Any, keys: object) -> bool:

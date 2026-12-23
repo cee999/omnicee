@@ -166,7 +166,8 @@ class FeedManager:
         verdict = self.guard.check(symbol, price, source, ts_ms, prev, now_ms=now)
         if not verdict.accept:
             if verdict.should_log:
-                log.warning("tick rejected", extra={
+                log.warning("price quote ignored: %s %s from %s (%s); keeping %s", symbol, price, source,
+                            verdict.reason.value, prev.get("price"), extra={  # type: ignore[union-attr]
                     "symbol": symbol, "source": source, "reason": verdict.reason.value,  # type: ignore[union-attr]
                     "price": price, "incumbent": prev.get("price"),
                     "incumbent_source": prev.get("source"),
