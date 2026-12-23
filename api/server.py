@@ -97,10 +97,6 @@ sio = socketio.AsyncServer(async_mode="asgi", cors_allowed_origins=_socket_origi
 router = APIRouter(prefix="/api")
 
 
-def _app(request: Request):
-    return request.app
-
-
 def _cfg(request: Request):
     return request.app.state.settings
 
@@ -544,7 +540,21 @@ async def auth_me(request: Request, token: str | None = None) -> dict[str, Any] 
 
 
 # -------------------------------------------------------------------- alerts
-@router.post("/alerts/test")
+def _require_admin(request: Request) -> None:
+    """Sign-up is open, so actions that change what every user sees need the owner: the app
+    token, or a session whose email is in ADMIN_EMAILS. In production an empty list admits no session."""
+    cfg, auth = _cfg(request), getattr(request.app.state, "auth", None)
+    if auth is not None and auth.check_app_token(request.headers.get("x-app-token")):
+        return
+    admins = {e.strip().lower() for e in cfg.ADMIN_EMAILS.split(",") if e.strip()}
+    if not admins and cfg.NODE_ENV != "production":
+        return
+    email = auth.session_email(_session_token(request)) if auth else None
+    if not email or email.lower() not in admins:
+        raise HTTPException(403, "only the app owner can do this")
+
+
+@router.post("/alerts/test", dependencies=[Depends(_require_admin)])
 async def alerts_test(request: Request) -> dict[str, Any]:
     alerts = getattr(request.app.state, "alerts", None) if _engine(request) else None
     if alerts is None:
@@ -692,7 +702,7 @@ async def outcomes(request: Request, limit: int = 200) -> dict[str, Any]:
     return {"ok": True, "outcomes": rows, "count": len(rows)}
 
 
-@router.post("/outcomes")
+@router.post("/outcomes", dependencies=[Depends(_require_admin)])
 async def record_outcome(request: Request, body: OutcomeRequest) -> dict[str, Any]:
     """Record a closed trade exactly once.
 

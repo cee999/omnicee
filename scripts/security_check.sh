@@ -26,7 +26,7 @@ if (cd webapp-react && npm audit >/tmp/npmaudit.out 2>&1); then ok "0 vulnerabil
 step "4/6 Secrets in the code and the whole git history"
 PAT='(ghp_|gho_|github_pat_)[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH |)PRIVATE KEY|xox[baprs]-[A-Za-z0-9-]{10,}|mongodb(\+srv)?://[^:[:space:]/<]+:[^@[:space:]<]{3,}@|sk-[A-Za-z0-9]{32,}|xkeysib-[A-Za-z0-9-]{30,}'
 if git grep -nIE "$PAT" -- . ':!webapp-react/package-lock.json' ':!tests' | grep . ; then bad "secret-looking value in the tree"; else ok "tree is clean"; fi
-if git log -p --all -G"$PAT" --format= 2>/dev/null | grep -E '^\+' | grep -vE 'xkeysib-(test|x+)|<password>|user:pass@host' | grep -E "$PAT" | grep . ; then bad "secret-looking value in history"; else ok "history is clean"; fi
+if git log -p --all -G"$PAT" --format= -- . ':!node_modules/dotenv/README*' 2>/dev/null | grep -E '^\+' | grep -vE 'xkeysib-(test|x+)|<password>|user:pass@host|user:password@cluster\.mongodb\.net' | grep -E "$PAT" | grep . ; then bad "secret-looking value in history"; else ok "history is clean"; fi
 if git ls-files | grep -E '(^|/)\.env$'; then bad ".env is tracked"; else ok "no .env file is tracked"; fi
 
 step "5/6 Security regression tests (login, sessions, allow-list, policy, admin, bridge, fail-closed)"

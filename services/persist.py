@@ -63,9 +63,6 @@ class Persist:
         if payload is not None:
             self._atomic_write("candles.json", payload)
 
-    def load_market(self) -> list[dict[str, Any]] | None:
-        return self._load("market.json", "rows")
-
     def load_candles(self) -> dict[str, Any] | None:
         wrapper = self._load("candles.json", "candles")
         return wrapper if isinstance(wrapper, dict) else None

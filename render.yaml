@@ -21,13 +21,13 @@ envVarGroups:
       # ── Dashboard auth ─────────────────────────────────────
       - key: APP_ACCESS_TOKEN
         sync: false
+      - key: ADMIN_EMAILS
+        sync: false
       - key: PUBLIC_DASHBOARD_READ
         value: "false"
 
       # ── EA (MT5 Expert Advisor) auth ────────────────────────
       - key: EA_SECRET
-        sync: false
-      - key: TRADINGVIEW_WEBHOOK_SECRET
         sync: false
 
       # ── Data feeds ────────────────────────────────────────

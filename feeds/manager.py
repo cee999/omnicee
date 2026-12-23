@@ -229,13 +229,6 @@ class FeedManager:
             "change": ((last["close"] - base) / base * 100.0) if base else None,
             "source": "history", "atMs": last["time"], "ts": last["time"]}
 
-    def on_tick(self, symbol: str, price: float, source: str, **kw: Any) -> None:
-        """Sync bridge for WS feeds running their own tasks."""
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(self.on_price(symbol, price, source, **kw))
-        self._tick_tasks.add(task)
-        task.add_done_callback(self._tick_tasks.discard)
-
     # ------------------------------------------------------------ resolution
     def resolved_market_rows(self, symbols: list[str] | None = None) -> list[dict[str, Any]]:
         want = {s.upper() for s in (symbols or self.cfg.symbols)}

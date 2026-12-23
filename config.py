@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     # Browser/API surface.
     APP_ACCESS_TOKEN: str = ""
     EA_SECRET: str = ""
-    TRADINGVIEW_WEBHOOK_SECRET: str = ""
     # Institutional default: nothing is readable without a login. Opt in to
     # public read-only dashboards explicitly.
     PUBLIC_DASHBOARD_READ: bool = False
@@ -72,6 +71,7 @@ class Settings(BaseSettings):
     ALLOW_DEV_OTP: bool = False
     # Who may sign in. Empty = anyone with a working email (the default). Set either to restrict access.
     ALLOWED_EMAILS: str = ""
+    ADMIN_EMAILS: str = ""          # who may record trade results and fire test alerts
     ALLOWED_EMAIL_DOMAINS: str = ""
 
     # ---- alerts (web push) ----------------------------------------------
@@ -95,7 +95,6 @@ class Settings(BaseSettings):
     # ---- engine loop -----------------------------------------------------
     DISABLE_ENGINE: bool = False
     MIN_SIGNAL_SCORE: float = Field(default=75.0, ge=0.0, le=100.0)
-    GOLD_MIN_SCORE: float = Field(default=52.0, ge=0.0, le=100.0)
     ANALYSIS_INTERVAL_MS: int = Field(default=45_000, ge=1_000)
     # Backstop for the signal lifecycle: a signal normally ends when price reaches its
     # stop or target; if neither happens this long after emission it stops suppressing
@@ -108,13 +107,10 @@ class Settings(BaseSettings):
     # knows: it has not reached its stop/target and no outcome has been recorded).
     MAX_OPEN_SIGNALS: int = Field(default=5, ge=1, le=50)
     MAX_CORRELATED_SIGNALS: int = Field(default=2, ge=1, le=10)
-    ADAPTIVE_THROTTLE: bool = True
-    SIGNAL_SOFT_GATES: bool = True
     REQUIRE_KILLZONE: bool = False
     DXY_SYMBOL: str = "UUP"
     EQUITY_INDEX_SYMBOL: str = "SPY"
     BOOT_GRACE_MS: int = Field(default=60_000, ge=0)
-    BROKER_PRICE_HOLD_MS: int = Field(default=15_000, ge=0)
 
     # ---- validation engines ----------------------------------------------
     BAYES_PRIOR: float = Field(default=0.50, ge=0.0, le=1.0)
@@ -127,7 +123,6 @@ class Settings(BaseSettings):
     WF_MIN_SAMPLES: int = Field(default=20, ge=5)
     WF_MIN_WFE: float = Field(default=0.35, ge=0.0)
     ENSEMBLE_MIN_SCORE: float = Field(default=60.0, ge=0.0, le=100.0)
-    LEARNING_MIN_SAMPLES: int = Field(default=6, ge=1)
     LEARNING_WARN_WIN_RATE: float = Field(default=0.42, ge=0.0, le=1.0)
     LEARNING_BLOCK_WIN_RATE: float = Field(default=0.28, ge=0.0, le=1.0)
 
@@ -166,7 +161,6 @@ class Settings(BaseSettings):
 
     # ---- analysis tuning -------------------------------------------------
     MIN_BARS_FOR_ANALYSIS: int = Field(default=120, ge=30)
-    ANALYSIS_TIMEOUT_MS: int = Field(default=4000, ge=250)
     AGENT_TIMEOUT_MS: int = Field(default=1500, ge=100)
 
     # ---- ensemble --------------------------------------------------------

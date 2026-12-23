@@ -56,12 +56,6 @@ class EventBus:
                 except Exception:  # pragma: no cover
                     log.exception("bus drop failed", extra={"channel": channel})
 
-    def emit_nowait(self, channel: str, payload: Any) -> None:
-        loop = asyncio.get_running_loop()
-        task = loop.create_task(self.emit(channel, payload))
-        self._emit_tasks.add(task)
-        task.add_done_callback(self._emit_tasks.discard)
-
     async def subscribe(self, *channels: str) -> AsyncIterator[tuple[str, Any]]:
         sub = _Subscriber()
         for ch in channels:

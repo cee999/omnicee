@@ -109,10 +109,6 @@ CATALOG: list[dict[str, Any]] = [
 ]
 
 
-def list_by_category(category: str) -> list[dict[str, Any]]:
-    return [c for c in CATALOG if c["category"] == category]
-
-
 def not_integrated() -> list[dict[str, Any]]:
     return sorted((c for c in CATALOG if not c["integrated"]), key=lambda c: -c["priority"])
 
