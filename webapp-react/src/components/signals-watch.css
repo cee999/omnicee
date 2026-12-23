@@ -16,5 +16,8 @@
 .sw-bar i { display: block; height: 100%; background: var(--gold); }
 .sw-SIGNAL .sw-bar i, .sw-LIVE .sw-bar i { background: var(--emerald); }
 .sw-list button { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-height: 44px; padding: 8px 12px; font-size: 12.5px; }
+.sw-near { border-color: var(--gold); }
+.sw-near .sw-head span { color: var(--gold); font-weight: 700; }
+.sw-near .sw-bar i { background: repeating-linear-gradient(135deg, var(--gold) 0 6px, color-mix(in srgb, var(--gold) 55%, transparent) 6px 10px); }
 .sw-up { color: var(--emerald); } .sw-down { color: var(--coral); }
 .sw-card:focus-visible, .sw-list button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }

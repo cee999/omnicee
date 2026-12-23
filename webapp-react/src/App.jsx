@@ -1,17 +1,12 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, Component } from 'react';
 import { enablePushAlerts } from './lib/push';
 import {
-  LayoutDashboard, Radio, Globe2, Activity, Flame,
-  ScrollText, ChevronRight, ChevronDown, ChevronLeft,
-  TrendingUp, CheckCircle2, XCircle,
-  Circle, Zap, Database,
-  Terminal, Newspaper, Radar,
-  Layers, Target,
-  Volume2, VolumeX, Sun, Moon, Maximize2, Minimize2, Download, Network, FlaskConical } from 'lucide-react';
+  LayoutDashboard, Radio, ChevronRight, ChevronDown, CheckCircle2, XCircle, Circle, Terminal, Newspaper, Radar, Volume2, VolumeX, Sun, Moon, Download, Network, FlaskConical,
+} from 'lucide-react';
 import DecisionDesk from './components/DecisionDesk.jsx';
 import ScannerTab, { ScannerStrip } from './components/ScannerTab.jsx';
 import SignalsWatch from './components/SignalsWatch.jsx';
-import { useNewsWire } from './components/NewsTab.jsx';
+import { useNewsWire } from './lib/newsWire.js';
 import './components/login.css';
 import MarketTape from './components/terminal/MarketTape.jsx';
 import './styles/terminal.css';
@@ -29,15 +24,7 @@ const SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'USDJPY', '
 const SYMBOL_LABEL = { UUP: 'UUP', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
 function symLabel(s) { return SYMBOL_LABEL[s] || s; }
 
-const BASE_PRICE = {
-  EURUSD: 1.0842, GBPUSD: 1.2694, USDJPY: 156.32,
-  XAUUSD: 2418.30,
-  USOIL: 70,
-  UUP: 28, BTCUSDT: 67420.5, ETHUSDT: 3512.8,
-};
 const DECIMALS = { EURUSD: 4, GBPUSD: 4, USDJPY: 3, XAUUSD: 2, USOIL: 2, UUP: 3, BTCUSDT: 1, ETHUSDT: 2 };
-const PIP = { EURUSD: 0.0001, GBPUSD: 0.0001, USDJPY: 0.01, XAUUSD: 0.1, BTCUSDT: 10, ETHUSDT: 1 };
-
 /* ── Audio feedback (fixes "dead silent" UX on mobile / Mini App) ─────────
  * Short Web-Audio chimes for new high-quality signals. No external assets.
  * Preference persisted in localStorage. Respects system mute and user toggle.
@@ -203,12 +190,6 @@ function normalizeSignal(s) {
   };
 }
 
-const FEEDS = [
-  { name: 'MT5',          kind: 'Exness broker', status: 'unknown', note: 'attach OmniceeEA' },
-  { name: 'TradingView',  kind: 'OANDA / Binance quotes', status: 'unknown' },
-  { name: 'Deriv',        kind: 'live ticks+OHLC', status: 'unknown' },
-];
-
 /** Server-side time of the tick (ms). null when the backend did not say. Never the browser's "now":
  *  stamping receipt time made a frozen price look fresh on every poll. */
 function tickTime(row) {
@@ -336,16 +317,6 @@ function ThemeStyle() {
         background: var(--void);
         border-color: var(--border);
       }
-      .omni-badge {
-        display: inline-flex; align-items: center; gap: 4px;
-        font-family: 'Instrument Sans Variable', system-ui, sans-serif; font-weight: 600;
-        font-size: 11px; text-transform: none; letter-spacing: 0.01em;
-        padding: 2px 9px; border-radius: 999px;
-        border: 1px solid var(--border); background: var(--panel2);
-      }
-      .omni-badge-buy { color: var(--emerald); border-color: rgba(34,197,94,0.35); background: rgba(34,197,94,0.08); }
-      .omni-badge-sell { color: var(--coral); border-color: rgba(239,68,68,0.35); background: rgba(239,68,68,0.08); }
-      .omni-badge-wait { color: var(--textDim); }
       .omni-main { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
       .omni-scroll { -webkit-overflow-scrolling: touch; }
       .omni-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
@@ -353,12 +324,6 @@ function ThemeStyle() {
       .omni-scroll::-webkit-scrollbar-track { background: transparent; }
       @keyframes omni-pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
       .omni-pulse { animation: omni-pulse 1.8s ease-in-out infinite; }
-      @keyframes omni-flash-up { 0% { background: rgba(31,227,168,0.35); } 100% { background: transparent; } }
-      @keyframes omni-flash-down { 0% { background: rgba(255,84,112,0.35); } 100% { background: transparent; } }
-      .omni-flash-up { animation: omni-flash-up 0.7s ease-out; }
-      .omni-flash-down { animation: omni-flash-down 0.7s ease-out; }
-      .omni-tab-active { box-shadow: inset 0 2px 0 var(--emerald); background: var(--panel2); }
-      @keyframes omni-ticker { from { transform: translateX(0); } to { transform: translateX(-50%); } }
       .omni-cmd::placeholder { color: var(--textFaint); }
       .omni-row:hover { background: rgba(255,255,255,0.02); }
       .omni-nav {
@@ -385,17 +350,6 @@ function ThemeStyle() {
         text-overflow: ellipsis;
         white-space: nowrap;
       }
-      .omni-nav-OLD {
-        flex-shrink: 0;
-        display: flex;
-        width: 100%;
-        border-top: 1px solid var(--glassBorder);
-        background: var(--glass);
-        backdrop-filter: blur(20px) saturate(1.3);
-        -webkit-backdrop-filter: blur(20px) saturate(1.3);
-        padding-bottom: env(safe-area-inset-bottom, 0px);
-        min-height: 56px;
-      }
       .omni-nav button {
         flex: 1 1 0;
         min-width: 0;
@@ -419,15 +373,6 @@ function ThemeStyle() {
       }
       /* Fluid chart: fills parent, scales with viewport */
       /* Dense desktop grids → horizontal scroll on narrow viewports so nothing is clipped */
-      .omni-table-scroll {
-        width: 100%;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        overscroll-behavior-x: contain;
-      }
-      .omni-table-scroll > .omni-table-grid {
-        min-width: 640px; /* keeps columns readable; parent scrolls */
-      }
       @media (max-width: 480px) {
         .omni-hide-xs { display: none !important; }
         .omni-panel { border-radius: 8px; }
@@ -438,20 +383,13 @@ function ThemeStyle() {
         /* Larger row hit targets on phone */
         .omni-row { min-height: 44px; }
         /* Signal cards alternative (used when we switch layout) */
-        .omni-signal-card {
-          display: flex;
-          flex-direction: column;
-          gap: 6px;
-          padding: 12px;
-          border-bottom: 1px solid var(--border);
-        }
       }
       @media (max-width: 380px) {
         .omni-nav span { font-size: 9px !important; }
       }
       /* Prefer reduced motion when user requests it (ui-ux-pro-max) */
       @media (prefers-reduced-motion: reduce) {
-        .omni-pulse, .omni-ticker-track, .omni-flash-up, .omni-flash-down {
+        .omni-pulse {
           animation: none !important;
         }
       }
@@ -485,22 +423,6 @@ function ThemeStyle() {
         .omni-skeleton { animation: none; background: var(--panel2); }
       }
       /* When full chart is open, hide ticker + top bar so symbols/TF are not covered */
-      .omni-home-grid {
-        display: grid;
-        width: 100%;
-        gap: 0.75rem;
-        grid-template-columns: 1fr;
-      }
-      @media (min-width: 720px) {
-        .omni-home-grid {
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-      }
-      @media (min-width: 1100px) {
-        .omni-home-grid {
-          grid-template-columns: repeat(4, minmax(0, 1fr));
-        }
-      }
       /* —— Charts: fit every screen (phone → laptop → desktop) —— */
       .omni-root.is-charts {
         height: 100dvh;
@@ -515,45 +437,13 @@ function ThemeStyle() {
         flex-direction: column;
         padding: 0;
       }
-      .omni-px-bid { color: var(--coral); }
-      .omni-px-ask { color: var(--emerald); }
-      .omni-px-mid { color: var(--textDim); }
-      .omni-px-sep { color: var(--textFaint); margin: 0 2px; }
-      .omni-px-wait { color: var(--textFaint); font-weight: 500; }
       /* Chart stage fills remaining height */
-      .omni-gesture-edge {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        width: 24px;
-        z-index: 8;
-        touch-action: none;
-      }
-      .omni-gesture-edge--left { left: 0; }
-      .omni-gesture-edge--right { right: 0; }
       /* Fullscreen expand — every device */
       /* Phone / small tablet — tall chart */
-      @media (max-width: 899px) {
-      }
       /* Laptop / desktop */
-      @media (min-width: 900px) {
-        .omni-sig-card {
-          min-width: 0;
-          max-width: none;
-          width: 100%;
-          min-height: 0;
-        }
-        .omni-gesture-edge { display: none; }
-      }
       /* Wide desktop */
-      @media (min-width: 1280px) {
-      }
       /* Ultra-wide */
-      @media (min-width: 1600px) {
-      }
       /* Landscape phone — give chart more width, less rail */
-      @media (max-width: 899px) and (orientation: landscape) {
-      }
 
       .omni-signals-list {
         display: grid;
@@ -564,25 +454,6 @@ function ThemeStyle() {
         .omni-signals-list {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
-      }
-      .omni-analysis-grid {
-        display: grid;
-        grid-template-columns: 1fr;
-        gap: 8px;
-      }
-      @media (min-width: 720px) {
-        .omni-analysis-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      }
-      @media (min-width: 1100px) {
-        .omni-analysis-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-      }
-      .omni-heat-grid {
-        display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
-      }
-      @media (min-width: 720px) {
-        .omni-heat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       }
       .omni-sr-only {
         position: absolute;
@@ -693,22 +564,6 @@ function WaitingForBackend({ height = 140, label = 'Loading live data…' }) {
   );
 }
 
-function StatCard({ label, value, delta, icon: Icon, accent = 'var(--emerald)' }) {
-  return (
-    <div className="omni-panel p-3 flex-1 min-w-[130px]">
-      <div className="flex items-center justify-between mb-2">
-        <span className="font-mono text-[10px] uppercase tracking-wider" style={{ color: 'var(--textFaint)' }}>{label}</span>
-        {Icon && <Icon size={13} style={{ color: accent }} />}
-      </div>
-      <div className="font-mono text-xl font-semibold" style={{ color: 'var(--text)' }}>{value}</div>
-      {delta != null && (
-        <div className="font-mono text-[11px] mt-1" style={{ color: delta >= 0 ? 'var(--emerald)' : 'var(--coral)' }}>
-          {fmtPct(delta)}
-        </div>
-      )}
-    </div>
-  );
-}
 
 /* Demo/simulated data generation has been removed entirely, per explicit
    request — the app no longer fabricates signals, audit entries, prices,
@@ -740,11 +595,9 @@ function loadDeskCache() {
     return c;
   } catch (_) { return null; }
 }
-function saveDeskCache(partial) {
+function saveDeskCache(snapshot) {
   try {
-    const prev = loadDeskCache() || {};
-    const next = { ...prev, ...partial, savedAt: Date.now() };
-    localStorage.setItem(OMNI_CACHE_KEY, JSON.stringify(next));
+    localStorage.setItem(OMNI_CACHE_KEY, JSON.stringify({ ...snapshot, savedAt: Date.now() }));
   } catch (_) {}
 }
 
@@ -980,16 +833,6 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
     }
   };
 
-  // Theme tokens (ui-ux-pro-max) — follow data-theme on .omni-root
-  const bg = 'var(--void)';
-  const panel = 'var(--panel)';
-  const panel2 = 'var(--panel2)';
-  const border = 'var(--border)';
-  const text = 'var(--text)';
-  const dim = 'var(--textDim)';
-  const faint = 'var(--textFaint)';
-  const green = 'var(--emerald)';
-  const red = 'var(--coral)';
 
   const submit = (e) => {
     e.preventDefault();
@@ -1092,6 +935,32 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
    documented REST routes, on failure it falls back to the original
    self-contained simulator so the dashboard is never just a blank
    loading screen. ──────────────────────────────────────────────────── */
+/** Repeats `task` every `ms`: never overlaps itself, rests while the page is hidden and
+ *  runs again the moment it is shown. Returns the stop function. */
+function startPoll(task, ms) {
+  let stopped = false;
+  let busy = false;
+  let timer = null;
+  const run = async () => {
+    clearTimeout(timer);
+    if (stopped || busy) return;
+    if (!document.hidden) {
+      busy = true;
+      try { await task(); } catch (_) { /* keep the last good data; retry next time */ }
+      busy = false;
+    }
+    if (!stopped) timer = setTimeout(run, ms);
+  };
+  const onVisible = () => { if (!document.hidden) run(); };
+  document.addEventListener('visibilitychange', onVisible);
+  run();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
+}
+
 function useLiveFeed(authKey) {
   const [mode, setMode] = useState('live'); // always show shell; never blank on checking
   const [now, setNow] = useState(Date.now());
@@ -1108,7 +977,6 @@ function useLiveFeed(authKey) {
     return base;
   });
   const [calendar, setCalendar] = useState([]);
-  const [levels, setLevels] = useState({});
   const [changes, setChanges] = useState(() => Object.fromEntries(SYMBOLS.map(s => [s, null])));
   const [flash, setFlash] = useState({});
   const [signals, setSignals] = useState(() => {
@@ -1116,33 +984,16 @@ function useLiveFeed(authKey) {
     return Array.isArray(c?.signals) ? c.signals.slice(0, 40) : [];
   });
   const [signalToast, setSignalToast] = useState(null);
-  const [auditLog, setAuditLog] = useState([]);
+  const [verdicts, setVerdicts] = useState({});
   const [engineHealth, setEngineHealth] = useState(null);
-  const [equityCurve, setEquityCurve] = useState([]);
-  const [stats, setStats] = useState(null);
-  const [outlook, setOutlook] = useState(null);
   const [deskBrief, setDeskBrief] = useState(null);
-  const [heatmapTiles, setHeatmapTiles] = useState(null);
   const [feedHealth, setFeedHealth] = useState(null);
-  const [uptimeSec, setUptimeSec] = useState(null);
   const [eaAuthIssue, setEaAuthIssue] = useState(null);
-  // Null until a real EA-reported balance (POST /api/ea/balance) arrives via
-  // poll or the 'balance' socket channel — DashTab/RiskTab show "—" until then.
+  // Null until a real EA-reported balance (POST /api/ea/balance) arrives.
   const [accountBalance, setAccountBalance] = useState(null);
-  const [equityCurveLive, setEquityCurveLive] = useState(false);
-  // FIX (Known gap #1): "Prices tick from signals, not a true feed." True,
-  // whenever the socket below actually connects — this just tracks that so
-  // the UI can show whether it's on tick-by-tick push or 5s-poll fallback.
+  // True while ticks are pushed over the socket, false when only polling.
   const [socketLive, setSocketLive] = useState(false);
   const [analysisLive, setAnalysisLive] = useState(null); // { symbol, timeframe, ts }
-  const [cryptoVolAlerts, setCryptoVolAlerts] = useState([]);
-  const [news, setNews] = useState(null);
-  const [sentiment, setSentiment] = useState(null);
-  const [journalStats, setJournalStats] = useState(null);
-  const [learningProfiles, setLearningProfiles] = useState(null);
-  const [relativeStrength, setRelativeStrength] = useState(null);
-  const [opportunities, setOpportunities] = useState([]);
-  const [hurstBoard, setHurstBoard] = useState(null); // separate Hurst analysis layer
   const priceRef = useRef(prices);
   priceRef.current = prices;
   // FIX: source-priority resolution (mt5_ea > tradingview > deriv > ...)
@@ -1194,15 +1045,24 @@ function useLiveFeed(authKey) {
     return () => { cancelled = true; if (timer) clearTimeout(timer); };
   }, []);
 
-  /* Persist last desk snapshot so reopen is never blank */
+  /* Persist the last desk snapshot so reopening is never blank. Ticks arrive several times
+     a second and localStorage is synchronous, so write on a timer and when the page hides. */
+  const snapshotRef = useRef(null);
+  snapshotRef.current = { prices, quotes, signals };
   useEffect(() => {
-    saveDeskCache({ prices, quotes, signals: (signals || []).slice(0, 40) });
-  }, [prices, quotes, signals]);
+    const save = () => {
+      const snap = snapshotRef.current;
+      saveDeskCache({ ...snap, signals: (snap.signals || []).slice(0, 40) });
+    };
+    const timer = setInterval(save, 5000);
+    window.addEventListener('pagehide', save);
+    return () => { clearInterval(timer); window.removeEventListener('pagehide', save); };
+  }, []);
 
-  /* Clock runs regardless of mode. */
-
+  /* Coarse clock for ages and countdowns. A one-second tick here re-rendered the whole app;
+     the on-screen clock keeps its own. */
   useEffect(() => {
-    const clock = setInterval(() => setNow(Date.now()), 1000);
+    const clock = setInterval(() => setNow(Date.now()), 5000);
     return () => clearInterval(clock);
   }, []);
 
@@ -1226,163 +1086,90 @@ function useLiveFeed(authKey) {
     }
   }, []);
 
-  /* Live polling — real backend. Fast loop covers signals/stats (the
-     things worth refreshing every few seconds); slow loop covers
-     outlook/heatmap/audit-trail/feed-health (heavier, computed routes
-     that 503 until the trading engine finishes booting, so failures here
-     are expected right after a cold start and just retry next tick). */
-  const [fetchErrors, setFetchErrors] = useState({});
-  const recordFetch = (key, promise) => promise
-    .then(r => { setFetchErrors(prev => (prev[key] ? { ...prev, [key]: null } : prev)); return r; })
-    .catch(err => {
-      const msg = String(err?.message || err || '');
-      // Silent for cold-start / rate-limit / abort — friends should not see a wall of API errors
-      const silent = /409|429|Abort|timeout|AUTH_REQUIRED|Failed to fetch|NetworkError|503|502/i.test(msg);
-      if (!silent) setFetchErrors(prev => ({ ...prev, [key]: msg }));
-      else setFetchErrors(prev => (prev[key] ? { ...prev, [key]: null } : prev));
-      throw err;
-    });
-
+  /* REST polling. Each feed has its own loop so one slow route cannot delay the others,
+     and only what a screen actually shows is requested. The socket below pushes ticks and
+     new signals instantly; these loops are the fallback and the slower state. */
+  const calendarFallbackAt = useRef(0);
   useEffect(() => {
-    // No session yet (login screen): do not poll or open a socket. Every call would be a
-    // guaranteed 401, and late 401s used to wipe the session created a moment later.
-    if (mode !== 'live' || !authKey) return;
+    // No session yet (login screen): do not poll. Every call would be a guaranteed 401,
+    // and late 401s used to wipe the session created a moment later.
+    if (mode !== 'live' || !authKey) return undefined;
     let cancelled = false;
-
-    const pullFast = async () => {
-      try {
-        const r = await recordFetch('market', omniFetch(`/api/market?symbols=${SYMBOLS.join(',')}`));
-        if (!cancelled && r.ok && Array.isArray(r.market)) {
-          setPrices(prev => {
-            const next = { ...prev };
-            r.market.forEach(m => {
-              if (!m.symbol || m.price == null || !(m.symbol in next)) return;
-              const bid = m.bid != null ? Number(m.bid) : null;
-              const ask = m.ask != null ? Number(m.ask) : null;
-              const mid = (Number.isFinite(bid) && Number.isFinite(ask)) ? (bid + ask) / 2 : Number(m.price);
-              next[m.symbol] = mid;
-            });
-            return next;
-          });
-          setQuotes(prev => {
-            const next = { ...prev };
-            r.market.forEach(m => {
-              if (!m.symbol || m.price == null) return;
-              const src = m.source || 'unknown';
-              {
-                const bid = m.bid != null ? Number(m.bid) : prev[m.symbol]?.bid ?? null;
-                const ask = m.ask != null ? Number(m.ask) : prev[m.symbol]?.ask ?? null;
-                const mid = (Number.isFinite(bid) && Number.isFinite(ask)) ? (bid + ask) / 2 : Number(m.price);
-                next[m.symbol] = {
-                  price: mid,
-                  bid: Number.isFinite(bid) ? bid : null,
-                  ask: Number.isFinite(ask) ? ask : null,
-                  source: src,
-                  ts: tickTime(m),
-                };
-              }
-            });
-            return next;
-          });
-          setChanges(prev => {
-            const next = { ...prev };
-            r.market.forEach(m => { if (m.symbol && m.change != null && m.symbol in next) next[m.symbol] = Number(m.change); });
-            return next;
-          });
-        }
-      } catch (_) { /* market snapshots are optional; socket ticks may be live */ }
-      try {
-        const r = await recordFetch('signals', omniFetch(`/api/signals?limit=40`));
-        if (!cancelled && r.ok) {
-          const normalized = r.signals.map(normalizeSignal);
-          setSignals(normalized);
-          setPrices(prev => {
-            const next = { ...prev };
-            normalized.forEach(s => { if (s.symbol && s.currentPrice) next[s.symbol] = s.currentPrice; });
-            return next;
-          });
-        }
-      } catch (_) { /* keep last-known signals on a transient failure */ }
-      try {
-        const r = await recordFetch('stats', omniFetch('/api/stats'));
-        if (!cancelled && r.ok) {
-          setStats(r.stats);
-          // FIX (Known gap #3): real balance, once an MT5 EA has reported
-          // one via POST /api/ea/balance. Stays null (→ demo fallback in
-          // DashTab/RiskTab) until then, e.g. before any EA is connected.
-          if (r.accountBalance != null) setAccountBalance(Number(r.accountBalance));
-        }
-      } catch (_) { /* stats optional */ }
+    const get = async (path) => {
+      const r = await omniFetch(path);
+      if (cancelled) throw new Error('cancelled');
+      return r;
     };
-    const pullSlow = async () => {
-      try { const r = await recordFetch('audit-trail', omniFetch('/api/audit-trail?limit=50')); if (!cancelled && r.ok) setAuditLog([...(r.nearMisses||[]), ...(r.entries||[])].slice(0, 50)); } catch (_) {}
-      try { const r = await recordFetch('health', omniFetch('/api/health')); if (!cancelled && (r.ok || r.status === 'ok')) { setFeedHealth(r.feeds); setEngineHealth(r.engine || null); } } catch (_) {}
-      try { const r = await recordFetch('outlook', omniFetch('/api/outlook')); if (!cancelled && r.ok) setOutlook(r.outlook); } catch (_) {}
-      try { const r = await recordFetch('desk-brief', omniFetch('/api/desk-brief')); if (!cancelled && r.ok) setDeskBrief(r); } catch (_) {}
-      try {
+
+    const pullMarket = async () => {
+      const r = await get(`/api/market?symbols=${SYMBOLS.join(',')}`);
+      if (!r.ok || !Array.isArray(r.market)) return;
+      const rows = r.market.filter((m) => SYMBOLS.includes(m.symbol) && m.price != null);
+      const read = (m, prevQuote) => {
+        const bid = m.bid != null ? Number(m.bid) : prevQuote?.bid ?? null;
+        const ask = m.ask != null ? Number(m.ask) : prevQuote?.ask ?? null;
+        const mid = (Number.isFinite(bid) && Number.isFinite(ask)) ? (bid + ask) / 2 : Number(m.price);
+        return { bid: Number.isFinite(bid) ? bid : null, ask: Number.isFinite(ask) ? ask : null, mid };
+      };
+      setPrices((prev) => {
+        const next = { ...prev };
+        rows.forEach((m) => { next[m.symbol] = read(m).mid; });
+        return next;
+      });
+      setQuotes((prev) => {
+        const next = { ...prev };
+        rows.forEach((m) => {
+          const { bid, ask, mid } = read(m, prev[m.symbol]);
+          next[m.symbol] = { price: mid, bid, ask, source: m.source || 'unknown', ts: tickTime(m) };
+        });
+        return next;
+      });
+      setChanges((prev) => {
+        const next = { ...prev };
+        rows.forEach((m) => { if (m.change != null) next[m.symbol] = Number(m.change); });
+        return next;
+      });
+    };
+    const pullSignals = async () => {
+      const r = await get('/api/signals?limit=40');
+      if (r.ok) setSignals(r.signals.map(normalizeSignal));
+    };
+    const pullVerdicts = async () => {
+      const r = await get('/api/verdicts');
+      if (r.ok) setVerdicts(r.verdicts || {});
+    };
+    const pullStatus = () => Promise.allSettled([
+      get('/api/health').then((r) => {
+        if (r.ok || r.status === 'ok') { setFeedHealth(r.feeds); setEngineHealth(r.engine || null); }
+      }),
+      get('/api/stats').then((r) => { if (r.ok && r.accountBalance != null) setAccountBalance(Number(r.accountBalance)); }),
+      get('/api/desk-brief').then((r) => { if (r.ok) setDeskBrief(r); }),
+      get('/health').then((r) => {
+        if (!r.ok) return;
+        // Show a broker-link auth failure only while it is recent, so a fixed secret clears it.
+        const recent = r.eaAuthLastFailureAt && (Date.now() - r.eaAuthLastFailureAt) < 180000;
+        setEaAuthIssue(recent ? { failures: r.eaAuthFailures, lastAt: r.eaAuthLastFailureAt } : null);
+      }),
+      (async () => {
         let events = [];
-        try {
-          const r = await recordFetch('calendar', omniFetch('/api/calendar'));
-          if (r && Array.isArray(r.events) && r.events.length) events = r.events;
-        } catch (_) {}
-        // If API empty (Render often 429 on Forex Factory), load from the browser IP
-        if (!events.length) {
-          try {
-            events = await fetchCalendarFromBrowser();
-          } catch (_) {}
+        try { events = (await get('/api/calendar'))?.events || []; } catch (_) { /* fall back below */ }
+        // The server's IP is often rate-limited by the calendar source; ask from the browser,
+        // at most every ten minutes.
+        if (!events.length && Date.now() - calendarFallbackAt.current > 600000) {
+          calendarFallbackAt.current = Date.now();
+          events = await fetchCalendarFromBrowser();
         }
-        if (!cancelled) setCalendar(events);
-      } catch (_) {}
-      try { const r = await recordFetch('levels', omniFetch('/api/levels')); if (!cancelled && r.ok && r.levels) setLevels(r.levels); } catch (_) {}
-      try { const r = await recordFetch('heatmap', omniFetch('/api/heatmap')); if (!cancelled && r.ok) setHeatmapTiles(r.tiles); } catch (_) {}
-      try {
-        const r = await omniFetch('/health');
-        if (!cancelled && r.ok) {
-          setUptimeSec(r.uptime);
-          // FIX: EA auth failures were only visible in Render's server
-          // logs, rate-limited to once/minute so they wouldn't get lost
-          // in spam — but nobody looks at server logs while trading, and
-          // the actual visible symptom (chart quietly staying on Deriv
-          // forever) looks identical to a chart bug, not an auth problem.
-          // Surface it in the UI instead. Only flag it "active" if a
-          // failure happened recently (last 3 min) — EA_SECRET being
-          // fixed should clear this within a poll cycle or two, not
-          // require a redeploy to stop showing a stale warning.
-          const recent = r.eaAuthLastFailureAt && (Date.now() - r.eaAuthLastFailureAt) < 180000;
-          setEaAuthIssue(recent ? { failures: r.eaAuthFailures, lastAt: r.eaAuthLastFailureAt } : null);
-        }
-      } catch (_) {}
-      // FIX (Known gap #2): "Equity curve stays illustrative even in live
-      // mode ... worth adding a db.getEquityCurve() + route." Realized-trade
-      // curve, ~20s refresh (same cadence as the other heavier routes here)
-      // — a brand-new deployment with zero closed trades yet returns an
-      // empty curve, so keep the demo-seeded one on screen until real
-      // points exist rather than blanking the chart.
-      try {
-        const r = await recordFetch('equity-curve', omniFetch('/api/equity-curve?limit=300'));
-        if (!cancelled && r.ok && Array.isArray(r.curve) && r.curve.length > 1) {
-          setEquityCurve(r.curve.map((pt, i) => ({ t: i, equity: pt.balance, timestamp: pt.timestamp, symbol: pt.symbol, result: pt.result })));
-          setEquityCurveLive(true);
-        }
-      } catch (_) {}
-      try { const r = await recordFetch('news', omniFetch('/api/news')); if (!cancelled && r.ok) setNews(Array.isArray(r.news) ? r.news : []); } catch (_) {}
-      try { const r = await recordFetch('sentiment', omniFetch('/api/sentiment')); if (!cancelled && r.ok) setSentiment(r); } catch (_) {}
-      try { const r = await recordFetch('journal', omniFetch('/api/journal')); if (!cancelled && r.ok) setJournalStats(r.stats); } catch (_) {}
-      try { const r = await recordFetch('learning', omniFetch('/api/learning?limit=20')); if (!cancelled && r.ok) setLearningProfiles(r.profiles); } catch (_) {}
-      try { const r = await recordFetch('hurst', omniFetch('/api/hurst')); if (!cancelled && r.ok) setHurstBoard(Array.isArray(r.board) ? r.board : []); } catch (_) {}
-      try {
-        const r = await recordFetch('watchlist', omniFetch('/api/watchlist'));
-        if (!cancelled && r.ok) {
-          setRelativeStrength(r.relativeStrength);
-          setOpportunities(Array.isArray(r.opportunities) ? r.opportunities : []);
-        }
-      } catch (_) {}
-    };
+        if (!cancelled && events.length) setCalendar(events);
+      })(),
+    ]);
 
-    pullFast(); pullSlow();
-    const fastTimer = setInterval(pullFast, 2500);
-    const slowTimer = setInterval(pullSlow, 20000);
-    return () => { cancelled = true; clearInterval(fastTimer); clearInterval(slowTimer); };
+    const stops = [
+      startPoll(pullMarket, 5000),
+      startPoll(pullVerdicts, 10000),
+      startPoll(pullSignals, 15000),
+      startPoll(pullStatus, 30000),
+    ];
+    return () => { cancelled = true; stops.forEach((stop) => stop()); };
   }, [mode, authKey]);
 
   /* FIX (Known gap #1): "Prices tick from signals, not a true feed ...
@@ -1499,31 +1286,47 @@ function useLiveFeed(authKey) {
       socket.on('heartbeat_ack', () => { if (!cancelled) setSocketLive(true); });
       socket._omniHbTimer = hbTimer;
 
-      socket.on('market', payload => {
-        if (cancelled || !payload?.symbol || payload.price == null || !(payload.symbol in BASE_PRICE)) return;
-        const sym = payload.symbol;
-        const src = payload.source || 'unknown';
-        const prevPrice = priceRef.current[sym];
-        setFlash(f => ({ ...f, [sym]: payload.price >= prevPrice ? 'up' : 'down' }));
-        setPrices(prev => ({ ...prev, [sym]: Number(payload.price) }));
-        setQuotes(prev => ({
-          ...prev,
-          [sym]: {
-            price: Number(payload.price),
-            bid: payload.bid != null ? Number(payload.bid) : prev[sym]?.bid ?? null,
-            ask: payload.ask != null ? Number(payload.ask) : prev[sym]?.ask ?? null,
-            source: src,
-            ts: tickTime(payload),
-          },
-        }));
-        if (payload.change != null) {
-          setChanges(c => ({ ...c, [sym]: payload.change }));
-        } else {
-          // Fallback only if the backend ever omits it — real % change vs a
-          // frozen 2024 demo constant is nonsense, so anchor to the last
-          // known live price instead of BASE_PRICE.
-          setChanges(c => ({ ...c, [sym]: prevPrice ? ((payload.price - prevPrice) / prevPrice) * 100 : (c[sym] ?? 0) }));
+      // Ticks arrive per symbol; apply them together so a burst is one render, not dozens.
+      let pending = {};
+      let flushTimer = null;
+      const flush = () => {
+        flushTimer = null;
+        if (cancelled) return;
+        const ticks = Object.values(pending);
+        pending = {};
+        const before = priceRef.current;
+        const flashes = {};
+        const nextPrices = {};
+        const moved = {};
+        for (const t of ticks) {
+          const prevPrice = before[t.symbol];
+          flashes[t.symbol] = t.price >= prevPrice ? 'up' : 'down';
+          nextPrices[t.symbol] = Number(t.price);
+          if (t.change != null) moved[t.symbol] = t.change;
+          // Only if the backend omits it: change against the last known live price.
+          else if (prevPrice) moved[t.symbol] = ((t.price - prevPrice) / prevPrice) * 100;
         }
+        setFlash(f => ({ ...f, ...flashes }));
+        setPrices(prev => ({ ...prev, ...nextPrices }));
+        setChanges(prev => ({ ...prev, ...moved }));
+        setQuotes(prev => {
+          const next = { ...prev };
+          for (const t of ticks) {
+            next[t.symbol] = {
+              price: Number(t.price),
+              bid: t.bid != null ? Number(t.bid) : prev[t.symbol]?.bid ?? null,
+              ask: t.ask != null ? Number(t.ask) : prev[t.symbol]?.ask ?? null,
+              source: t.source || 'unknown',
+              ts: tickTime(t),
+            };
+          }
+          return next;
+        });
+      };
+      socket.on('market', payload => {
+        if (cancelled || !payload?.symbol || payload.price == null || !SYMBOLS.includes(payload.symbol)) return;
+        pending[payload.symbol] = payload;
+        if (!flushTimer) flushTimer = setTimeout(flush, 400);
       });
 
       // FIX: the actual point of "connect the agents/pipeline to the
@@ -1642,13 +1445,9 @@ function useLiveFeed(authKey) {
             ts: payload.timestamp || Date.now(),
           });
         }
-        if (payload.type === 'crypto_volatility_alert' || payload.type === 'crypto_volatility' || payload.type === 'gold_volatility') {
-          setCryptoVolAlerts(prev => [payload, ...prev].slice(0, 20));
-        }
       });
       socket.on('crypto_volatility_alert', payload => {
         if (cancelled || !payload) return;
-        setCryptoVolAlerts(prev => [payload, ...prev].slice(0, 20));
         // Only notify on high/severe — low severity was spamming the phone
         const sev = String(payload.severity || '').toLowerCase();
         if (sev !== 'high' && sev !== 'severe') return;
@@ -1660,10 +1459,6 @@ function useLiveFeed(authKey) {
             });
           }
         } catch (_) {}
-      });
-      socket.on('hurst', payload => {
-        if (cancelled || !payload) return;
-        if (Array.isArray(payload.board)) setHurstBoard(payload.board);
       });
       socket.on('regime', payload => {
         if (cancelled || !payload?.symbol) return;
@@ -1679,11 +1474,6 @@ function useLiveFeed(authKey) {
       });
       socket.on('feed_health', payload => {
         if (!cancelled && payload) setFeedHealth(payload.feeds || payload);
-      });
-      socket.on('risk', payload => {
-        if (!cancelled && payload) {
-          /* risk push available for Desk/System; keep stats fresh */
-        }
       });
     }).catch(() => {
       /* socket.io-client not resolvable in this environment — REST polling
@@ -1709,10 +1499,8 @@ function useLiveFeed(authKey) {
   }, [mode, authKey]);
 
   return {
-    now, prices, quotes, changes, flash, signals, calendar, levels, auditLog, engineHealth, equityCurve, equityCurveLive,
-    stats, outlook, heatmapTiles, feedHealth, uptimeSec, accountBalance, socketLive, analysisLive, cryptoVolAlerts,
-    news, sentiment, journalStats, learningProfiles, relativeStrength, opportunities, hurstBoard, deskBrief, fetchErrors,
-    mode, connected: mode === 'live', wakingBackend, wakeAttempts, eaAuthIssue,
+    now, prices, quotes, changes, flash, signals, calendar, verdicts, engineHealth, feedHealth,
+    accountBalance, socketLive, analysisLive, deskBrief, mode, wakingBackend, wakeAttempts, eaAuthIssue,
     signalToast, dismissSignalToast: () => setSignalToast(null),
   };
 }
@@ -1727,10 +1515,24 @@ const TABS = [
   { key: 'NEWS', label: 'News', fkey: 'F6', icon: Newspaper },
 ];
 
-function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
+/** The only thing that must tick every second, so it re-renders alone. */
+function Clock() {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const iso = new Date(now).toISOString();
+  return (
+    <>
+      <span className="font-mono text-[11px] hidden md:inline" style={{ color: 'var(--textDim)' }}>{iso.slice(0, 10)}</span>
+      <span className="font-mono text-[11px] sm:text-[12px] font-semibold" style={{ color: 'var(--text)' }}>{iso.slice(11, 19)}</span>
+    </>
+  );
+}
+
+function TopBar({ mode, socketLive, analysisLive, wakingBackend, onCommand, soundOn, onToggleSound, userEmail, onLogout, theme, onToggleTheme }) {
   const [cmd, setCmd] = useState('');
-  const time = new Date(now).toISOString().slice(11, 19);
-  const date = new Date(now).toISOString().slice(0, 10);
   const status = {
     checking: wakingBackend
       ? { label: 'Connecting · Waking Backend', color: 'var(--gold)', pulse: true }
@@ -1799,8 +1601,7 @@ function TopBar({ now, mode, socketLive, analysisLive, wakingBackend, onCommand,
             </span>
           </>
         )}
-        <span className="font-mono text-[11px] hidden md:inline" style={{ color: 'var(--textDim)' }}>{date}</span>
-        <span className="font-mono text-[11px] sm:text-[12px] font-semibold" style={{ color: 'var(--text)' }}>{time}</span>
+        <Clock />
         {userEmail && (
           <span className="font-mono text-[10px] hidden lg:inline max-w-[140px] truncate" style={{ color: 'var(--textFaint)' }} title={userEmail}>
             {userEmail}
@@ -1844,236 +1645,6 @@ function NavBar({ active, onSelect }) {
         </button>
       ))}
     </nav>
-  );
-}
-
-function sessionNameUtc(hour) {
-  if (hour >= 0 && hour < 8) return { name: 'Asia', note: '' };
-  if (hour >= 8 && hour < 13) return { name: 'London', note: '' };
-  if (hour >= 13 && hour < 16) return { name: 'Overlap', note: '' };
-  if (hour >= 16 && hour < 21) return { name: 'New York', note: '' };
-  return { name: 'Off-peak', note: '' };
-}
-
-function MarketVoice({ now, signals, quotes, outlook, mode }) {
-  const hour = new Date(now).getUTCHours();
-  const sess = sessionNameUtc(hour);
-  const recent = signals.slice(0, 8);
-  const bull = recent.filter(s => s.action === 'BUY' || s.action === 'LONG').length;
-  const bear = recent.filter(s => s.action === 'SELL' || s.action === 'SHORT').length;
-  const liveCount = Object.values(quotes || {}).filter(q => q?.source === 'mt5_ea').length;
-  const lines = [];
-  lines.push(`${sess.name} session (UTC ${String(hour).padStart(2, '0')}:00). ${sess.note}`);
-  if (liveCount > 0) lines.push(`Broker feed live on ${liveCount}/${SYMBOLS.length} symbols — prices are Exness/MT5 based.`);
-  else lines.push('Waiting for prices…');
-  if (recent.length === 0) lines.push('No signals fired yet this window. System is scanning; it only speaks when confluence clears the gate.');
-  else lines.push(`Recent book: ${bull} bullish / ${bear} bearish of last ${recent.length} signals.`);
-  if (outlook?.narrative) lines.push(String(outlook.narrative).slice(0, 220));
-  const dayBias = bull > bear + 1 ? 'Day lean: buyers have been more active in recent signals.'
-    : bear > bull + 1 ? 'Day lean: sellers have been more active in recent signals.'
-    : 'Day lean: mixed — no strong one-sided pressure from recent signals.';
-  lines.push(dayBias);
-
-  return (
-    <div className="omni-panel p-3 md:p-4">
-      <SectionHeader icon={Globe2} title="Market voice" sub="session · day bias" />
-      <ul className="space-y-2 mt-1">
-        {lines.map((line, i) => (
-          <li key={i} className="font-mono text-[11px] md:text-[12px] leading-relaxed flex gap-2" style={{ color: i === 0 ? 'var(--text)' : 'var(--textDim)' }}>
-            <span style={{ color: 'var(--emerald)' }}>▸</span>
-            <span>{line}</span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-/* ── WHAT TO EXPECT (session / today / this week) ──────────────────────
- * Session context, regime, and COT-extreme data were already computed by
- * MarketOutlookBuilder and existed — buried as a single 220-char
- * truncated line inside MarketVoice's ticker. This surfaces the same
- * data as three clearly labeled sections instead of prose someone has
- * to read past the ellipsis to get anything from. "This Week" pulls
- * from the calendar prop (the actual /api/calendar data — outlook
- * deliberately doesn't carry calendar; see market-outlook.js's note
- * field) since that's the correct source, not a new one.
- */
-function WhatToExpect({ outlook, calendar, now, mode }) {
-  const live = mode === 'live' && outlook;
-  if (!live) return null;
-
-  // FIX: adopted MarketOutlookBuilder.sessionInfo()'s canonical shape
-  // ({name, note, utcHour, label}) after a concurrent session built the
-  // same session-context idea independently, with better session
-  // boundaries (splits London/NY overlap from plain NY) and a genuinely
-  // useful human-readable .note instead of a bare liquidity adjective.
-  const session = outlook.session || { name: 'Off-hours', utcHour: new Date(now).getUTCHours(), note: '', label: 'Off-hours' };
-
-  const symbols = outlook.symbols || [];
-  const withRegime = symbols.filter(s => s.regime && s.regime !== 'UNKNOWN');
-  const ranked = [...withRegime].sort((a, b) => (Number(b.tradeability) || 0) - (Number(a.tradeability) || 0));
-  const best = ranked[0];
-  const gated = symbols.filter(s => s.sessionStatus && s.sessionStatus !== 'CLEAR');
-  const extremes = symbols.filter(s => s.institutionalPositioning?.isExtreme);
-
-  const weekEvents = (calendar || [])
-    .filter(e => Number.isFinite(e.time) && e.time > now && e.time < now + 7 * 86400000)
-    .filter(e => String(e.impact || '').toLowerCase() !== 'low')
-    .sort((a, b) => a.time - b.time)
-    .slice(0, 5);
-
-  const fmtCountdown = (ms) => {
-    const h = ms / 3600000;
-    if (h < 1) return `${Math.round(ms / 60000)}m`;
-    if (h < 24) return `${h.toFixed(1)}h`;
-    return `${Math.round(h / 24)}d`;
-  };
-
-  return (
-    <div className="omni-panel p-3">
-      <SectionHeader icon={Globe2} title="What to Expect" sub="session · today · this week" />
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-1">
-        <div>
-          <div className="font-mono text-[9px] uppercase tracking-wider mb-1.5" style={{ color: 'var(--textFaint)' }}>This Session</div>
-          <div className="text-[13px] font-medium mb-1" style={{ color: 'var(--text)' }}>{session.name}</div>
-          <div className="font-mono text-[10px]" style={{ color: 'var(--textDim)' }}>
-            {String(session.utcHour).padStart(2, '0')}:00 UTC{session.note ? ` — ${session.note}` : ''}
-          </div>
-        </div>
-
-        <div>
-          <div className="font-mono text-[9px] uppercase tracking-wider mb-1.5" style={{ color: 'var(--textFaint)' }}>Today</div>
-          {best ? (
-            <>
-              <div className="text-[13px] font-medium mb-1" style={{ color: 'var(--text)' }}>
-                Focus: {best.symbol} <span style={{ color: 'var(--textDim)', fontWeight: 400 }}>({best.regime})</span>
-              </div>
-              <div className="font-mono text-[10px]" style={{ color: 'var(--textDim)' }}>
-                {gated.length > 0 ? `${gated.length} symbol${gated.length > 1 ? 's' : ''} session-gated` : 'No session gates active'}
-                {extremes.length > 0 && ` · ${extremes.length} COT extreme`}
-              </div>
-            </>
-          ) : (
-            <div className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>No regime scores yet — waiting on OHLC candles.</div>
-          )}
-        </div>
-
-        <div>
-          <div className="font-mono text-[9px] uppercase tracking-wider mb-1.5" style={{ color: 'var(--textFaint)' }}>This Week</div>
-          {weekEvents.length > 0 ? (
-            <div className="space-y-1">
-              {weekEvents.map((e, i) => (
-                <div key={i} className="font-mono text-[10px] flex items-center gap-1.5" style={{ color: 'var(--textDim)' }}>
-                  <span style={{ color: String(e.impact).toLowerCase() === 'high' ? 'var(--coral)' : 'var(--gold)' }}>●</span>
-                  <span className="truncate" style={{ color: 'var(--text)' }}>{e.name}</span>
-                  <span style={{ color: 'var(--textFaint)', flexShrink: 0 }}>in {fmtCountdown(e.time - now)}</span>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="font-mono text-[10px]" style={{ color: 'var(--textFaint)' }}>No high/medium-impact events in the next 7 days.</div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-
-/** Vibe-style multi-agent desk brief — Session / Regime / Signals / Macro / Risk */
-function DeskBriefPanel({ brief, mode }) {
-  const live = mode === 'live' && brief?.ok && Array.isArray(brief.teams);
-  if (!live) {
-    return (
-      <div className="omni-panel p-3">
-        <SectionHeader icon={Layers} title="Desk Brief" sub="" />
-        <WaitingForBackend height={88} label="Loading…" />
-      </div>
-    );
-  }
-  return (
-    <div className="omni-panel p-3 space-y-2">
-      <SectionHeader
-        icon={Layers}
-        title="Desk Brief"
-        sub={`${brief.session?.label || 'Session'} · ${new Date(brief.generatedAt || Date.now()).toUTCString().slice(17, 25)} UTC`}
-      />
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2">
-        {brief.teams.map((team) => (
-          <div key={team.id} className="omni-panel2 p-2.5 space-y-1.5">
-            <div className="font-mono text-[10px] uppercase tracking-wider" style={{ color: 'var(--gold)' }}>{team.title}</div>
-            <div className="text-[12px] leading-snug" style={{ color: 'var(--text)' }}>{team.summary}</div>
-            {(team.bullets || []).slice(0, 4).map((b, i) => (
-              <div key={i} className="font-mono text-[10px] leading-snug" style={{ color: 'var(--textDim)' }}>· {b}</div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ── DASH ───────────────────────────────────────────────────────────── */
-
-
-/** TradingView advanced chart (real-time when TV data available) */
-function DashTab({ prices, quotes, changes, mode, analysisLive, socketLive, cryptoVolAlerts, onOpenChart }) {
-  return (
-    <div className="p-2 sm:p-3 space-y-3 w-full">
-      <div className="omni-panel px-3 py-2 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px]" style={{ color: 'var(--textDim)' }}>
-        <span style={{ color: socketLive ? 'var(--emerald)' : 'var(--textFaint)' }}>{socketLive ? '● LIVE' : '○ OFF'}</span>
-        <span style={{ color: analysisLive ? 'var(--gold)' : 'var(--textFaint)' }}>
-          {analysisLive ? `${analysisLive.symbol || ''} ${analysisLive.timeframe || ''}` : '—'}
-        </span>
-      </div>
-      {Array.isArray(cryptoVolAlerts) && cryptoVolAlerts.length > 0 && (
-        <div className="omni-panel px-3 py-2 space-y-1">
-          {cryptoVolAlerts.slice(0, 4).map((al, i) => (
-            <div key={i} className="font-mono text-[11px] flex flex-wrap gap-2" style={{ color: al.direction === 'UP' ? 'var(--emerald)' : 'var(--coral)' }}>
-              <span>{al.symbol}</span>
-              <span>{al.direction}</span>
-              <span>{al.absPct}%</span>
-            </div>
-          ))}
-        </div>
-      )}
-      <div className="omni-home-grid">
-        {SYMBOLS.map(sym => {
-          const qq = quotes?.[sym];
-          const ch = changes?.[sym];
-          const up = ch == null ? null : ch >= 0;
-          const bid = qq?.bid ?? qq?.price ?? prices?.[sym];
-          const ask = qq?.ask ?? qq?.price ?? prices?.[sym];
-          return (
-            <button
-              type="button"
-              key={sym}
-              className="omni-panel omni-quote-card p-3 font-mono"
-              onClick={() => onOpenChart?.(sym)}
-              aria-label={`Open ${symLabel(sym)} chart`}
-            >
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[13px] font-semibold truncate" style={{ color: 'var(--text)' }}>{symLabel(sym)}</span>
-                {ch != null && (
-                  <span className="text-[11px] tabular-nums" style={{ color: up ? 'var(--emerald)' : 'var(--coral)' }}>{fmtPct(ch)}</span>
-                )}
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="rounded px-2 py-1.5 min-w-0" style={{ background: 'color-mix(in srgb, var(--coral) 12%, transparent)' }}>
-                  <div className="text-[9px] uppercase tracking-wider" style={{ color: 'var(--textFaint)' }}>Bid</div>
-                  <div className="text-[13px] tabular-nums font-semibold truncate" style={{ color: 'var(--coral)' }}>{fmtPrice(sym, bid)}</div>
-                </div>
-                <div className="rounded px-2 py-1.5 min-w-0" style={{ background: 'color-mix(in srgb, var(--emerald) 12%, transparent)' }}>
-                  <div className="text-[9px] uppercase tracking-wider" style={{ color: 'var(--textFaint)' }}>Ask</div>
-                  <div className="text-[13px] tabular-nums font-semibold truncate" style={{ color: 'var(--emerald)' }}>{fmtPrice(sym, ask)}</div>
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </div>
-    </div>
   );
 }
 
@@ -2317,8 +1888,6 @@ function SignalsTab({ signals, prices, quotes, analysisLive, socketLive, mode, o
   );
 }
 
-function DeskTab() { return null; }
-
 const PWA_DONE_KEY = 'omnicee_pwa_done';
 const PWA_DISMISS_KEY = 'omnicee_pwa_dismissed';
 
@@ -2355,14 +1924,6 @@ function isPwaFinished() {
   return false;
 }
 
-function isMobileDevice() {
-  try {
-    if (navigator.userAgentData?.mobile) return true;
-  } catch (_) {}
-  const ua = navigator.userAgent || '';
-  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
-    || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-}
 
 function isIosSafari() {
   const ua = navigator.userAgent || '';
@@ -2629,8 +2190,8 @@ export default function OmniceeDashboard() {
   // authKey: restart polling and the socket the moment a session exists. Without it both
   // started before login (rejected), then waited for the next 20 s tick / never upgraded to push.
   const feed = useLiveFeed(user?.token || null);
-  // One shared poll for the wire: the News tab reads it, the scanner uses it for event-risk chips.
-  const wire = useNewsWire(omniFetch, { enabled: !!user?.token, everyMs: 60_000 });
+  // The scanner's event-risk chips need the wire; poll it only while the scanner is open.
+  const wire = useNewsWire(omniFetch, { enabled: !!user?.token && activeTab === 'SCAN', everyMs: 60_000 });
 
   // MUST stay above any conditional return — React crashes (blank screen after login)
   // if hook count changes between "logged out" and "logged in" renders.
@@ -2674,7 +2235,6 @@ export default function OmniceeDashboard() {
       <ThemeStyle />
       {feed.signalToast ? <SignalToast toast={feed.signalToast} onDismiss={feed.dismissSignalToast} /> : null}
       <TopBar
-        now={feed.now || Date.now()}
         mode={feed.mode || 'live'}
         socketLive={!!feed.socketLive}
         analysisLive={feed.analysisLive}
@@ -2720,7 +2280,7 @@ export default function OmniceeDashboard() {
             {activeTab === 'DASH' && (
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
-                auditLog={feed.auditLog} signals={feed.signals} quotes={feed.quotes} prices={feed.prices} changes={feed.changes}
+                verdicts={feed.verdicts} signals={feed.signals} quotes={feed.quotes} prices={feed.prices} changes={feed.changes}
                 engine={feed.engineHealth} feedHealth={feed.feedHealth} accountBalance={feed.accountBalance}
                 deskBrief={feed.deskBrief} calendar={feed.calendar} now={feed.now || Date.now()}
                 onOpenChart={openChart}

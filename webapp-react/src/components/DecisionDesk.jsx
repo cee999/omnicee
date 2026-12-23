@@ -1,12 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ArrowUpRight } from 'lucide-react';
 import './decision-desk.css';
-import { buildLedger, headline, rowSummary, setupIssues, ago } from '../lib/explain.js';
+import { buildLedger, headline, rowSummary, setupIssues, ago, LEAN_TEXT } from '../lib/explain.js';
 
 const VERDICT_TEXT = {
   signal: 'Signal',
   live: 'Already live',
+  near: 'Getting close',
   blocked: 'Held by a rule',
+  error: 'Fault',
   waiting: 'Waiting',
   pending: 'Not analysed',
 };
@@ -41,6 +43,7 @@ function Row({ row, open, onToggle, fmtPrice, fmtPct, onOpenChart, now }) {
             {fmtPrice(row.symbol, mid)}
             {up != null && <span className={`dk-chg ${up ? 'is-up' : 'is-down'}`}>{fmtPct(row.change)}</span>}
           </span>
+          {row.lean && <span className={`dk-lean lean-${row.lean.toLowerCase()}`}>{LEAN_TEXT[row.lean]}</span>}
         </span>
         <span className="dk-verdict">
           <span className="dk-chip"><span className="dk-dot" aria-hidden="true" />{VERDICT_TEXT[row.verdict]}</span>
@@ -165,16 +168,16 @@ function Upcoming({ calendar, deskBrief }) {
 }
 
 export default function DecisionDesk({
-  symbols, labelOf, fmtPrice, fmtPct, auditLog, signals, quotes, prices, changes,
+  symbols, labelOf, fmtPrice, fmtPct, verdicts, signals, quotes, prices, changes,
   engine, feedHealth, accountBalance, deskBrief, calendar, now, onOpenChart,
 }) {
   const [openSym, setOpenSym] = useState(null);
   const rows = useMemo(
-    () => buildLedger({ symbols, labelOf, auditLog, signals, quotes, prices, changes }),
-    [symbols, labelOf, auditLog, signals, quotes, prices, changes],
+    () => buildLedger({ symbols, labelOf, verdicts, signals, quotes, prices, changes }),
+    [symbols, labelOf, verdicts, signals, quotes, prices, changes],
   );
   const issues = setupIssues(rows);
-  const analysed = rows.filter((r) => r.verdict !== 'pending').length;
+  const analysed = rows.filter((r) => r.verdict !== 'pending' && r.verdict !== 'error').length;
   const lastAt = rows.reduce((m, r) => Math.max(m, Number(r.at) || 0), 0);
   return (
     <div className="dk">

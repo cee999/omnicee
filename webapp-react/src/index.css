@@ -59,11 +59,3 @@ button, a, .omni-chip, .omni-row {
   min-height: 0;
   overflow: hidden;
 }
-.omni-charts-active-src,
-.omni-sym-card-src {
-  display: none !important;
-}
-body.omni-chart-expanded,
-body.omni-chart-expanded-lock {
-  overflow: hidden !important;
-}

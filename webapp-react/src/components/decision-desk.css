@@ -39,6 +39,9 @@
 .dk-px { font-size: 13px; color: var(--textDim); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .dk-chg { font-size: 12px; font-weight: 600; }
 .dk-chg.is-up { color: var(--emerald); } .dk-chg.is-down { color: var(--coral); }
+.dk-lean { font-size: 12.5px; font-weight: 700; color: var(--textDim); }
+.dk-lean.lean-buy { color: var(--emerald); }
+.dk-lean.lean-sell { color: var(--coral); }
 .dk-num { font-variant-numeric: tabular-nums; font-feature-settings: 'tnum' 1; }
 
 .dk-verdict { display: grid; gap: 9px; min-width: 0; }
@@ -64,6 +67,15 @@
 .dk-fill { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: var(--textDim); opacity: .75; transition: width 500ms cubic-bezier(.2,.7,.2,1); }
 .dk-signal .dk-fill, .dk-live .dk-fill { background: var(--emerald); opacity: 1; }
 .dk-blocked .dk-fill { background: var(--coral); opacity: .9; }
+.dk-near .dk-chip { --c: var(--brass); }
+.dk-near .dk-dot { animation: dk-beat 1.4s ease-in-out infinite; }
+.dk-near .dk-fill {
+  opacity: 1;
+  background: repeating-linear-gradient(135deg, var(--brass) 0 6px, color-mix(in srgb, var(--brass) 55%, transparent) 6px 10px);
+}
+.dk-near .dk-score { color: var(--brass); font-weight: 700; }
+@keyframes dk-beat { 50% { opacity: .3; } }
+.dk-error .dk-chip { --c: var(--coral); }
 .dk-notch { position: absolute; top: -5px; width: 2px; height: 16px; margin-left: -1px; border-radius: 1px; background: var(--brass); }
 .dk-score { font-size: 12.5px; color: var(--textDim); min-width: 52px; text-align: right; }
 
@@ -128,4 +140,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .dk-fill, .dk-chev, .dk-detailwrap, .dk-rowbtn { transition: none !important; }
+  .dk-near .dk-dot { animation: none; }
 }

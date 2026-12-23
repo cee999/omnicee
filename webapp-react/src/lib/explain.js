@@ -60,47 +60,58 @@ export function explainFailure(raw) {
   return { text: text ? text.charAt(0).toUpperCase() + text.slice(1) : 'Unknown reason', tone: 'info', raw: text };
 }
 
-// Latest audit entry per symbol (entries are newest-first or unordered: sort by time).
-export function latestBySymbol(auditLog) {
-  const out = {};
-  for (const e of Array.isArray(auditLog) ? auditLog : []) {
-    if (!e || !e.symbol) continue;
-    const prev = out[e.symbol];
-    if (!prev || (Number(e.at) || 0) >= (Number(prev.at) || 0)) out[e.symbol] = e;
-  }
-  return out;
+// A market within this many points of its bar is "getting close". Scores run 50 (no
+// conviction) to 100, so this is a fixed distance and not a share of the bar.
+export const NEAR_GAP = 10;
+
+export function isClose(score, needed) {
+  return Number.isFinite(score) && Number.isFinite(needed) && score < needed && needed - score <= NEAR_GAP;
 }
+
+export function leanOf(value) {
+  const v = String(value || '').toUpperCase();
+  if (v === 'BUY' || v === 'LONG') return 'BUY';
+  if (v === 'SELL' || v === 'SHORT') return 'SELL';
+  return v === 'NEUTRAL' ? 'NEUTRAL' : null;
+}
+
+export const LEAN_TEXT = { BUY: '▲ Leaning buy', SELL: '▼ Leaning sell', NEUTRAL: '◆ No lean' };
 
 function liveSignalFor(signals, symbol) {
   const list = Array.isArray(signals) ? signals : [];
-  return list.find((s) => s && s.symbol === symbol && /^(buy|sell|long|short)$/i.test(String(s.action || s.direction || '')) &&
+  return list.find((s) => s && s.symbol === symbol && leanOf(s.action || s.direction) && leanOf(s.action || s.direction) !== 'NEUTRAL' &&
     !s.outcome && !/closed|expired|stopped|hit/i.test(String(s.status || ''))) || null;
 }
 
 /**
- * One row per tracked market.
- * verdict: signal | live | blocked | waiting | pending
+ * One row per tracked market, from the engine's latest verdict for it.
+ * verdict: signal | live | blocked | near | waiting | error | pending
+ * A stored signal only stands in while the engine has no verdict yet (just restarted).
  */
-export function buildLedger({ symbols, labelOf = (s) => s, auditLog, signals, quotes = {}, prices = {}, changes = {} }) {
-  const latest = latestBySymbol(auditLog);
+export function buildLedger({ symbols, labelOf = (s) => s, verdicts = {}, signals, quotes = {}, prices = {}, changes = {} }) {
   return symbols.map((symbol) => {
-    const entry = latest[symbol] || null;
+    const v = verdicts?.[symbol] || null;
     const q = quotes[symbol] || {};
     const bid = q.bid ?? q.price ?? prices[symbol] ?? null;
     const ask = q.ask ?? q.price ?? prices[symbol] ?? null;
-    const reasons = (entry?.failures || []).map(explainFailure);
-    const gap = reasons.find((r) => r.tone === 'gap' && r.threshold != null);
-    const threshold = gap?.threshold ?? DEFAULT_THRESHOLD;
-    const score = entry && Number.isFinite(Number(entry.score)) ? Number(entry.score) : null;
-    const sig = liveSignalFor(signals, symbol);
+    const reasons = (v?.missing || []).map(explainFailure);
+    const threshold = v?.scoreNeeded ?? DEFAULT_THRESHOLD;
+    const score = v?.score != null && Number.isFinite(Number(v.score)) ? Number(v.score) : null;
+    const sig = v ? null : liveSignalFor(signals, symbol);
     let verdict = 'pending';
-    if (entry?.kind === 'signal' || sig) verdict = 'signal';
-    else if (entry?.kind === 'signal_repeat') verdict = 'live';
-    else if (entry) verdict = score != null && score >= threshold ? 'blocked' : 'waiting';
+    if (v?.status === 'SIGNAL' || sig) verdict = 'signal';
+    else if (v?.status === 'LIVE') verdict = 'live';
+    else if (v?.status === 'ERROR') verdict = 'error';
+    else if (v?.status === 'WAIT') {
+      if (score != null && score >= threshold) verdict = 'blocked';
+      else verdict = isClose(score, threshold) ? 'near' : 'waiting';
+    }
+    const analysed = verdict !== 'pending' && verdict !== 'error';
+    const lean = analysed ? leanOf(v ? v.lean : sig.action || sig.direction) : null;
     return {
-      symbol, label: labelOf(symbol), verdict, score, threshold, entry,
-      side: String(sig?.action || sig?.direction || entry?.action || '').toUpperCase() || null,
-      reasons, bid, ask, change: changes[symbol] ?? null, source: q.source || null, at: entry?.at ?? null,
+      symbol, label: labelOf(symbol), verdict, score, threshold, lean,
+      side: lean === 'BUY' || lean === 'SELL' ? lean : null,
+      reasons, bid, ask, change: changes[symbol] ?? null, source: q.source || null, at: v?.at ?? null,
     };
   });
 }
@@ -115,13 +126,14 @@ export function setupIssues(rows) {
 // The one or two sentences a trader reads first, per row.
 export function rowSummary(row) {
   const own = row.reasons.filter((r) => r.tone !== 'setup' && r.tone !== 'ok');
-  if (row.verdict === 'pending') return 'Not analysed yet.';
-  if (row.verdict === 'signal') return row.side ? `${row.side === 'BUY' || row.side === 'LONG' ? 'Buy' : 'Sell'} setup cleared every check.` : 'Cleared every check.';
+  if (row.verdict === 'pending') return own[0] ? `Not analysed: ${own[0].text}.` : 'Not analysed yet.';
+  if (row.verdict === 'error') return 'Analysis failed this cycle. This is a fault, not a wait.';
+  if (row.verdict === 'signal') return row.side ? `${row.side === 'BUY' ? 'Buy' : 'Sell'} setup cleared every check.` : 'Cleared every check.';
   if (row.verdict === 'live') return 'A signal for this market is already live.';
   const parts = [];
-  if (row.verdict === 'waiting' && row.score != null) {
+  if ((row.verdict === 'waiting' || row.verdict === 'near') && row.score != null) {
     const need = Math.max(0, Math.round((row.threshold - row.score) * 10) / 10);
-    parts.push(`Needs ${trim(need)} more points to qualify.`);
+    parts.push(`${row.verdict === 'near' ? 'Only' : 'Needs'} ${trim(need)} more points to qualify.`);
   }
   const first = own.find((r) => r.tone !== 'gap');
   if (first) parts.push(`${first.text}.`);
@@ -131,7 +143,7 @@ export function rowSummary(row) {
 
 export function headline(rows) {
   const live = rows.filter((r) => r.verdict === 'signal');
-  const analysed = rows.filter((r) => r.verdict !== 'pending');
+  const analysed = rows.filter((r) => r.verdict !== 'pending' && r.verdict !== 'error');
   if (!analysed.length && !live.length) return 'The engine is warming up. Verdicts appear after the first analysis cycle.';
   if (live.length) {
     const names = live.map((r) => `${r.label}${r.side ? ` ${r.side.toLowerCase()}` : ''}`).join(', ');

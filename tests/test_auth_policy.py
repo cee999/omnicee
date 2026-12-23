@@ -34,10 +34,10 @@ def _svc(**overrides) -> tuple[AuthService, _StubDB]:
     ("GET", "/api/ea/signals", False),        # EA secret checked in the route
     ("POST", "/api/outcomes", True),          # mutation of learning data
     ("POST", "/api/alerts/test", True),       # fires real alerts
-    ("GET", "/api/journal", True),            # not on the public list
+    ("GET", "/api/outcomes", True),            # not on the public list
     ("GET", "/api/system-status", True),
     ("POST", "/api/market", True),            # public path, but not a GET
-    ("GET", "//api/journal", True),           # slash tricks must not dodge it
+    ("GET", "//api/outcomes", True),           # slash tricks must not dodge it
     ("GET", "/api/market/extra", True),       # unknown sub-path fails closed
 ])
 def test_policy_matrix(method, path, expected):
@@ -116,7 +116,7 @@ def test_mutations_without_credentials_are_rejected(client):
 
 
 def test_non_public_read_requires_credentials(client):
-    assert client.get("/api/journal").status_code == 401
+    assert client.get("/api/outcomes").status_code == 401
     assert client.get("/api/system-status").status_code == 401
 
 

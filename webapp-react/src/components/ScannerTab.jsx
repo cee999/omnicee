@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import lazyScreen from '../lib/lazyScreen.js';
-import { newsRisk } from './NewsTab.jsx';
+import { newsRisk } from '../lib/newsWire.js';
 import TradingViewFrame from './terminal/TradingViewFrame.jsx';
 import './scanner.css';
 
@@ -89,8 +89,10 @@ export function useScanner(fetcher, enabled = true, everyMs = 6000) {
       } catch (e) { if (!dead && !e?.soft) setErr(String(e?.message || e)); }
     };
     go();
-    const id = setInterval(go, everyMs);
-    return () => { dead = true; clearInterval(id); };
+    const id = setInterval(() => { if (!document.hidden) go(); }, everyMs);
+    const shown = () => { if (!document.hidden) go(); };
+    document.addEventListener('visibilitychange', shown);
+    return () => { dead = true; clearInterval(id); document.removeEventListener('visibilitychange', shown); };
   }, [fetcher, enabled, everyMs]);
   return { snap, err };
 }
@@ -319,7 +321,7 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
     };
     setDetail(null);
     go();
-    const id = setInterval(go, 6000);
+    const id = setInterval(() => { if (!document.hidden) go(); }, 6000);
     return () => { dead = true; clearInterval(id); };
   }, [fetcher, symbol, tf]);
 
@@ -499,7 +501,7 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
 
 /** One-line live summary for the Home screen. */
 export function ScannerStrip({ fetcher, onOpen }) {
-  const { snap } = useScanner(fetcher, true, 10000);
+  const { snap } = useScanner(fetcher, true, 30000);
   const top = snap?.opportunities?.[0];
   if (!snap || snap.enabled === false) return null;
   const n = snap.opportunities.length;

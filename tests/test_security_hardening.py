@@ -143,7 +143,7 @@ def test_ea_bridge_is_closed_without_the_shared_secret(stack):
 
 def test_protected_routes_fail_closed_with_no_or_bad_credentials(stack):
     with TestClient(app) as client:
-        for path in ("/api/signals", "/api/scanner", "/api/edge", "/api/market-map", "/api/news", "/api/journal"):
+        for path in ("/api/signals", "/api/scanner", "/api/edge", "/api/market-map", "/api/news", "/api/outcomes"):
             assert client.get(path).status_code == 401, path
             assert client.get(path, headers={"x-session-token": "x" * 64}).status_code == 401, path
             assert client.get("//" + path.lstrip("/")).status_code in (401, 404), path

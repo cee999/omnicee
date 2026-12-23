@@ -34,10 +34,7 @@ EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
 
 PUBLIC_GET_PATHS = {
     "/api/market", "/api/candles", "/api/health", "/health", "/api/calendar",
-    "/api/news", "/api/signals", "/api/audit-trail", "/api/outlook",
-    "/api/heatmap", "/api/stats", "/api/levels", "/api/watchlist",
-    "/api/desk-brief", "/api/sentiment", "/api/hurst", "/api/analysis",
-    "/api/telemetry", "/api/equity-curve", "/api/cache/status", "/api/learning",
+    "/api/news", "/api/signals", "/api/audit-trail", "/api/stats", "/api/desk-brief",
 }
 
 

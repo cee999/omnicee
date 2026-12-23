@@ -27,6 +27,7 @@ describe('market watch', () => {
       : { opportunities: [] }));
     render(<SignalsWatch fetcher={fetcher} symbols={['XAUUSD']} labelOf={(s) => s} />);
     expect(await screen.findByText('score 61 < 75')).toBeTruthy();
-    expect(screen.getByText(/leaning buy, score 61 of 75/)).toBeTruthy();
+    expect(screen.getByText('▲ Leaning buy').parentElement.textContent).toBe('▲ Leaning buy · score 61 of 75');
+    expect(screen.getByText('score 61 < 75')).toBeTruthy();
   });
 });

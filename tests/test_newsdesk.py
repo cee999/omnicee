@@ -151,14 +151,6 @@ def test_pulse_counts_and_impact_weighted_tone():
     assert p["market"]["n"] == 3 and set(p["categories"]) == {"crypto", "forex", "commodity", "macro", "markets"}
 
 
-def test_legacy_items_keep_the_old_shape():
-    d = _desk()
-    d.ingest(CDESK, [_item("Bitcoin rallies on ETF inflows", link="https://cd.example/1")], NOW)
-    row = d.legacy_items(limit=5)[0]
-    assert {"headline", "summary", "source", "url", "datetime", "category", "symbol", "score"} <= set(row)
-    assert row["source"] == "CoinDesk" and row["symbol"] == "BTCUSDT"
-
-
 # ------------------------------------------------------------------ polling
 def _getter(table):
     calls = []

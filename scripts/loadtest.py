@@ -38,10 +38,10 @@ START_PRICES = {"BTCUSDT": 60000.0, "ETHUSDT": 3000.0, "XAUUSD": 2000.0, "USOIL"
                 "UUP": 28.0, "EURUSD": 1.08, "GBPUSD": 1.27, "USDJPY": 150.0}
 TF_MS = {"M15": 900_000, "H1": 3_600_000, "H4": 14_400_000, "D1": 86_400_000}
 READ_ENDPOINTS = [
-    "/api/market", "/api/signals", "/api/health", "/api/heatmap", "/api/levels", "/api/stats",
-    "/api/engine", "/api/outlook", "/api/desk-brief", "/api/sentiment", "/api/news",
-    "/api/calendar", "/api/watchlist", "/api/learning", "/api/equity-curve", "/api/hurst",
-    "/api/audit-trail", "/api/feed-health", "/api/system-status", "/api/cache/status",
+    "/api/market", "/api/signals", "/api/health", "/api/stats",
+    "/api/engine", "/api/desk-brief", "/api/news",
+    "/api/calendar",
+    "/api/audit-trail", "/api/feed-health", "/api/system-status",
     "/api/candles?symbol=EURUSD&timeframe=M15", "/api/candles?symbol=XAUUSD&timeframe=H1",
 ]
 

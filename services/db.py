@@ -242,27 +242,6 @@ class Database:
             log.exception("revoke_api_key failed")
             return False
 
-    def save_telemetry(self, doc: dict[str, Any]) -> None:
-        db = self._db()
-        if db is None:
-            return
-        doc = dict(doc)
-        doc["expiresAt"] = _ttl_expiry(self.telemetry_ttl_days)
-        try:
-            db.telemetry.insert_one(doc)
-        except Exception:
-            log.exception("save_telemetry failed")
-
-    def get_telemetry(self, limit: int = 300) -> list[dict[str, Any]]:
-        db = self._db()
-        if db is None:
-            return []
-        try:
-            return list(db.telemetry.find({}, {"_id": 0}).sort("timestamp", DESCENDING).limit(max(1, min(300, limit))))
-        except Exception:
-            log.exception("get_telemetry failed")
-            return []
-
     # ---------------------------------------------------------------- users
     def upsert_email_user(self, email: str) -> None:
         db = self._db()
@@ -488,65 +467,7 @@ class Database:
             log.exception("get_scan_outcomes failed")
             return []
 
-    def get_learning_profile(self, pattern_key: str) -> dict[str, Any] | None:
-        outcomes = self.get_outcomes(500)
-        rows = [o for o in outcomes if o.get("patternKey") == pattern_key][:120]
-        if not rows:
-            return None
-        pnls = [float(o.get("pnlR") or 0.0) for o in rows]
-        wins = sum(1 for p in pnls if p > 0)
-        losses = sum(1 for p in pnls if p < 0)
-        breakevens = len(pnls) - wins - losses
-        avg_win = sum(p for p in pnls if p > 0) / wins if wins else 0.0
-        avg_loss = sum(p for p in pnls if p < 0) / losses if losses else 0.0
-        return {
-            "patternKey": pattern_key,
-            "samples": len(rows),
-            "wins": wins,
-            "losses": losses,
-            "breakevens": breakevens,
-            "winRate": round(wins / len(rows), 4) if rows else None,
-            "expectancyR": round(sum(pnls) / len(rows), 4) if rows else None,
-            "avgWinR": round(avg_win, 4),
-            "avgLossR": round(avg_loss, 4),
-        }
-
-    def get_learning_profiles(self) -> list[dict[str, Any]]:
-        outcomes = self.get_outcomes(1000)
-        by_key: dict[str, list[dict[str, Any]]] = {}
-        for o in outcomes:
-            key = o.get("patternKey")
-            if key:
-                by_key.setdefault(key, []).append(o)
-        profiles = []
-        for key in by_key:
-            prof = self.get_learning_profile(key)
-            if prof:
-                profiles.append(prof)
-        profiles.sort(key=lambda p: (p.get("expectancyR") or 0.0, -p.get("samples", 0)))
-        return profiles[:100]
-
-    def get_equity_curve(self, start_balance: float = 10000.0, limit: int = 1000) -> list[dict[str, Any]]:
-        outcomes = self.get_outcomes(limit)
-        outcomes.sort(key=lambda o: o.get("closedAt") or 0)
-        balance = start_balance
-        curve = [{"timestamp": None, "balance": start_balance}]
-        for o in outcomes:
-            pnl_pct = float(o.get("pnlPct") or 0.0)
-            balance *= (1 + pnl_pct / 100.0)
-            curve.append({"timestamp": o.get("closedAt"), "balance": round(balance, 2)})
-        return curve
-
     # -------------------------------------------------------------- market
-    def save_market_snapshot(self, doc: dict[str, Any]) -> None:
-        db = self._db()
-        if db is None:
-            return
-        try:
-            db.market_snapshots.insert_one({**doc, "createdAt": _now()})
-        except Exception:
-            log.exception("save_market_snapshot failed")
-
     def save_candles(self, source: str, symbol: str, timeframe: str, candles: list[dict[str, Any]]) -> None:
         db = self._db()
         if db is None:

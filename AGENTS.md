@@ -36,7 +36,7 @@ config.py           all env, validated once at boot. Nothing else reads os.envir
   ensemble/           weighted voting, isotonic calibration, validation stack
   risk/               deterministic gates, sizing, risk stack
   engines/            SL/TP, trap, compression, cycle engines
-  feeds/              Binance/Deriv/Finnhub WS + REST pollers, news, COT, api_vault
+  feeds/              Binance/Deriv/Finnhub WS + REST pollers, news, COT
   orchestrator/       engine loop, audit, opportunity ranker
   services/           bus, db (Mongo), auth, alerts, persist (crash cache)
   api/                FastAPI + Socket.IO (single ASGI app)

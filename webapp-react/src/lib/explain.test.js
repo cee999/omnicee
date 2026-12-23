@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { explainFailure, buildLedger, headline, rowSummary, setupIssues, latestBySymbol, ago } from './explain.js';
+import { explainFailure, buildLedger, headline, rowSummary, setupIssues, isClose, ago } from './explain.js';
 
 const SYMS = ['XAUUSD', 'BTCUSDT', 'EURUSD'];
 const label = (s) => ({ XAUUSD: 'Gold', BTCUSDT: 'BTC' }[s] || s);
@@ -20,54 +20,60 @@ test('never hides a reason it does not recognise', () => {
   assert.equal(explainFailure('').text, 'Unknown reason');
 });
 
-test('ledger: waiting vs blocked vs pending is decided by the score against that market threshold', () => {
-  const audit = [
-    { kind: 'wait', symbol: 'XAUUSD', score: 51, failures: ['score 51 < 52'], at: 3 },
-    { kind: 'wait', symbol: 'BTCUSDT', score: 80, failures: ['risk evaluation rejected'], at: 2 },
-  ];
-  const rows = buildLedger({ symbols: SYMS, labelOf: label, auditLog: audit, signals: [] });
-  const by = Object.fromEntries(rows.map((r) => [r.symbol, r]));
+const wait = (score, missing = [], over = {}) => ({ status: 'WAIT', lean: 'LONG', score, scoreNeeded: 75, missing, at: 1, ...over });
+const ledger = (verdicts, extra = {}) => buildLedger({ symbols: SYMS, labelOf: label, verdicts, ...extra });
+const one = (v, extra = {}) => buildLedger({ symbols: ['EURUSD'], verdicts: v ? { EURUSD: v } : {}, ...extra })[0];
+
+test('ledger: the verdict is decided by the score against that market bar', () => {
+  const by = Object.fromEntries(ledger({
+    XAUUSD: wait(51, [], { scoreNeeded: 62 }),
+    BTCUSDT: wait(80, ['risk evaluation rejected']),
+  }).map((r) => [r.symbol, r]));
   assert.equal(by.XAUUSD.verdict, 'waiting');
-  assert.equal(by.XAUUSD.threshold, 52);            // gold's lower bar is read from the engine, not assumed
-  assert.equal(by.BTCUSDT.verdict, 'blocked');      // score clears 75 but a rule stopped it
+  assert.equal(by.XAUUSD.threshold, 62);            // read from the engine, not assumed
+  assert.equal(by.BTCUSDT.verdict, 'blocked');
   assert.equal(by.EURUSD.verdict, 'pending');
 });
 
-test('ledger keeps only the newest audit entry per market', () => {
-  const audit = [
-    { kind: 'wait', symbol: 'XAUUSD', score: 10, failures: [], at: 1 },
-    { kind: 'wait', symbol: 'XAUUSD', score: 60, failures: [], at: 9 },
-  ];
-  assert.equal(latestBySymbol(audit).XAUUSD.score, 60);
+test('a market within reach of its bar reads as getting close', () => {
+  assert.equal(one(wait(65)).verdict, 'near');
+  assert.equal(one(wait(64.9)).verdict, 'waiting');
+  assert.equal(isClose(75, 75), false);
+  assert.equal(rowSummary(one(wait(70, ['score 70 < 75']))), 'Only 5 more points to qualify.');
 });
 
-test('a live signal wins, and a closed one does not', () => {
-  const audit = [{ kind: 'wait', symbol: 'EURUSD', score: 30, failures: ['score 30 < 75'], at: 1 }];
-  const live = buildLedger({ symbols: ['EURUSD'], auditLog: audit, signals: [{ symbol: 'EURUSD', action: 'BUY' }] })[0];
-  assert.equal(live.verdict, 'signal');
-  assert.equal(live.side, 'BUY');
-  const closed = buildLedger({ symbols: ['EURUSD'], auditLog: audit, signals: [{ symbol: 'EURUSD', action: 'BUY', status: 'closed' }] })[0];
-  assert.equal(closed.verdict, 'waiting');
+test('every analysed market says which way it leans, and only those', () => {
+  assert.equal(one(wait(60)).lean, 'BUY');
+  assert.equal(one(wait(60, [], { lean: 'SHORT' })).lean, 'SELL');
+  assert.equal(one(wait(51, [], { lean: 'NEUTRAL' })).lean, 'NEUTRAL');
+  assert.equal(one({ status: 'NO_DATA', lean: 'NEUTRAL', score: null, missing: ['no live price'] }).lean, null);
+  assert.equal(one({ status: 'ERROR', lean: 'NEUTRAL', score: null, missing: ['boom'] }).verdict, 'error');
+});
+
+test('the engine verdict outranks a stored signal, which only fills in before the first cycle', () => {
+  const signals = [{ symbol: 'EURUSD', action: 'BUY' }];
+  assert.equal(one(wait(55, [], { lean: 'SHORT' }), { signals }).verdict, 'waiting');
+  const booting = one(null, { signals });
+  assert.equal(booting.verdict, 'signal');
+  assert.equal(booting.side, 'BUY');
+  assert.equal(one(null, { signals: [{ symbol: 'EURUSD', action: 'BUY', status: 'closed' }] }).verdict, 'pending');
 });
 
 test('account-setup problems are reported once, not on every row', () => {
   const f = ['score 40 < 75', 'account balance unknown — set ACCOUNT_BALANCE or sync the EA'];
-  const rows = buildLedger({ symbols: SYMS, auditLog: SYMS.map((s, i) => ({ kind: 'wait', symbol: s, score: 40, failures: f, at: i + 1 })) });
+  const rows = ledger(Object.fromEntries(SYMS.map((s) => [s, wait(40, f)])));
   assert.equal(setupIssues(rows).length, 1);
   assert.ok(!rowSummary(rows[0]).toLowerCase().includes('balance'));
 });
 
 test('row summary says how far a market is from qualifying', () => {
-  const row = buildLedger({ symbols: ['BTCUSDT'], labelOf: label, auditLog: [{ kind: 'wait', symbol: 'BTCUSDT', score: 42, failures: ['score 42 < 75', 'core agent smc opposes'], at: 1 }] })[0];
+  const row = one(wait(42, ['score 42 < 75', 'core agent smc opposes']));
   assert.equal(rowSummary(row), 'Needs 33 more points to qualify. Smart-money agent disagrees with the setup.');
 });
 
 test('headline names the closest market, or says the engine is warming up', () => {
-  assert.match(headline(buildLedger({ symbols: SYMS, auditLog: [] })), /warming up/);
-  const rows = buildLedger({ symbols: SYMS, labelOf: label, auditLog: [
-    { kind: 'wait', symbol: 'XAUUSD', score: 62, failures: ['score 62 < 75'], at: 1 },
-    { kind: 'wait', symbol: 'BTCUSDT', score: 40, failures: ['score 40 < 75'], at: 1 },
-  ] });
+  assert.match(headline(ledger({})), /warming up/);
+  const rows = ledger({ XAUUSD: wait(62), BTCUSDT: wait(40) });
   assert.equal(headline(rows), 'Nothing qualifies right now. Gold is closest at 62 of 75.');
 });
 

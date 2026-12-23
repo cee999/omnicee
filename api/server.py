@@ -12,16 +12,7 @@ contract so `webapp-react` keeps working unchanged:
   GET  /api/news              scored headlines
   GET  /api/audit-trail       engine decisions incl. waits
   GET  /api/status            orchestrator status
-  GET  /api/learning          pattern performance profiles
-  GET  /api/equity-curve      balance curve from outcomes
-  GET  /api/heatmap           multi-timeframe change map
-  GET  /api/hurst             chaos read per symbol
-  GET  /api/levels            S/R pivot levels
-  GET  /api/outlook           market outlook brief
-  GET  /api/sentiment         fear&greed + crypto global + cot
   GET  /api/feed-health       per-feed connection matrix
-  GET  /api/cache/status      warm/cold cache state
-  GET  /api/api-vault         researched provider catalog
   POST /api/auth/email/request    request OTP
   POST /api/auth/email/verify     verify OTP -> session token
   POST /api/auth/email/logout     drop session
@@ -56,7 +47,6 @@ from contracts.api_requests import (
     PushUnsubscribeRequest,
     parse_ea_tick,
 )
-from feeds.api_vault import status_report as vault_report
 from feeds.base import supervise
 from feeds.cot import CotFeed, CotReport
 from feeds.history import HistoryBackfill
@@ -208,59 +198,6 @@ async def candles(request: Request, symbol: str, timeframe: str = "M15", limit: 
             "candles": rows, "count": len(rows)}
 
 
-@router.get("/heatmap")
-async def heatmap(request: Request) -> dict[str, Any]:
-    fm = _fm(request)
-    if fm is None:
-        raise HTTPException(503, "engine disabled")
-    out = []
-    for sym in _cfg(request).symbols:
-        row = {"symbol": sym}
-        for tf in _cfg(request).timeframes:
-            arr = fm.store.get(sym, tf)
-            if len(arr) >= 2:
-                prev, last = float(arr[-2]["close"]), float(arr[-1]["close"])
-                row[tf] = round((last - prev) / prev * 100, 3) if prev else None
-            else:
-                row[tf] = None
-        out.append(row)
-    return {"ok": True, "tiles": out, "rows": out, "timeframes": _cfg(request).timeframes}
-
-
-@router.get("/levels")
-async def levels(request: Request, symbol: str | None = None) -> dict[str, Any]:
-    fm = _fm(request)
-    if fm is None:
-        raise HTTPException(503, "engine disabled")
-
-    def _calc(sym: str) -> list[dict[str, Any]] | None:
-        arr = fm.store.get(sym, "D1") or fm.store.get(sym, "H4")
-        if len(arr) < 10:
-            return None
-        high = max(float(c["high"]) for c in arr[-30:])
-        low = min(float(c["low"]) for c in arr[-30:])
-        close = float(arr[-1]["close"])
-        rng = max(high - low, 1e-12)
-        piv = (high + low + close) / 3
-        return [
-            {"name": "R3", "price": round(high + 2 * (piv - low), 6)},
-            {"name": "R2", "price": round(piv + rng / 2, 6)},
-            {"name": "R1", "price": round(2 * piv - low, 6)},
-            {"name": "PP", "price": round(piv, 6)},
-            {"name": "S1", "price": round(2 * piv - high, 6)},
-            {"name": "S2", "price": round(piv - rng / 2, 6)},
-            {"name": "S3", "price": round(low - 2 * (high - piv), 6)},
-        ]
-
-    if symbol:
-        sym = symbol.upper()
-        ls = _calc(sym)
-        return {"ok": ls is not None, "symbol": sym, "levels": ls or [],
-                "note": None if ls else "insufficient candles"}
-    # No symbol → full map for the desk (frontend polls it without args).
-    return {"ok": True, "levels": {s: _calc(s) for s in _cfg(request).symbols}}
-
-
 # -------------------------------------------------------------------- engine
 _BOOT_MS = int(time.time() * 1000)
 
@@ -317,41 +254,6 @@ async def status(request: Request) -> dict[str, Any]:
     return {"ok": True, "orchestrator": engine.status() if engine else None}
 
 
-@router.get("/learning")
-async def learning(request: Request) -> dict[str, Any]:
-    db = _db(request)
-    profiles = await asyncio.to_thread(db.get_learning_profiles) if db else []
-    return {"ok": True, "profiles": profiles, "count": len(profiles)}
-
-
-@router.get("/equity-curve")
-async def equity_curve(request: Request) -> dict[str, Any]:
-    db = _db(request)
-    curve = await asyncio.to_thread(db.get_equity_curve) if db else []
-    return {"ok": True, "curve": curve, "count": len(curve)}
-
-
-@router.get("/hurst")
-async def hurst(request: Request) -> dict[str, Any]:
-    import numpy as np
-
-    from features.indicators import hurst as hurst_fn
-    fm = _fm(request)
-    if fm is None:
-        raise HTTPException(503, "engine disabled")
-    rows = []
-    for sym in _cfg(request).symbols:
-        arr = fm.store.get(sym, "H4") or fm.store.get(sym, "M15")
-        if len(arr) < 100:
-            rows.append({"symbol": sym, "hurst": None, "note": "insufficient candles"})
-            continue
-        closes = np.asarray([c["close"] for c in arr], dtype=float)
-        h = hurst_fn(closes)
-        rows.append({"symbol": sym, "hurst": round(float(h), 4),
-                     "character": "trending" if h > 0.55 else "mean-reverting" if h < 0.45 else "random-walk"})
-    return {"ok": True, "board": rows, "rows": rows}
-
-
 # ------------------------------------------------------------------- content
 @router.get("/calendar")
 async def calendar(request: Request, limit: int = 50) -> dict[str, Any]:
@@ -406,62 +308,12 @@ async def news(symbol: str | None = None, limit: int = 60) -> dict[str, Any]:
             "totalSources": wire.get("totalSources", 0), "stale": bool(wire.get("stale"))}
 
 
-@router.get("/sentiment")
-async def sentiment(request: Request) -> dict[str, Any]:
-    mi = getattr(request.app.state, "market_info", None)
-    cot = getattr(request.app.state, "cot_feed", None)
-    myfxbook = getattr(request.app.state, "myfxbook_feed", None)
-    return {"ok": True,
-            "fearGreed": mi.fear_greed if mi else None,
-            "cryptoGlobal": mi.crypto_global if mi else None,
-            "cot": {sym: cot.parser.analyze(sym) for sym in (_cfg(request).symbols[:4])} if cot else {},
-            "myfxbook": myfxbook.snapshot() if myfxbook and myfxbook.enabled else None}
-
-
-@router.get("/outlook")
-async def outlook(request: Request) -> dict[str, Any]:
-    engine = _engine(request)
-    fm = _fm(request)
-    ranked = engine.ranker.get_ranked(10) if engine else []
-    rows = fm.resolved_market_rows() if fm else []
-    bull = [r for r in ranked if r.get("action") in ("LONG", "BUY")]
-    bear = [r for r in ranked if r.get("action") in ("SHORT", "SELL")]
-    return {"ok": True, "topOpportunities": ranked[:5],
-            "bias": "RISK-ON" if len(bull) > len(bear) else "RISK-OFF" if len(bear) > len(bull) else "MIXED",
-            "pricesTracked": len(rows),
-            "outlook": {"topOpportunities": ranked[:5],
-                        "bias": "RISK-ON" if len(bull) > len(bear) else "RISK-OFF" if len(bear) > len(bull) else "MIXED",
-                        "pricesTracked": len(rows)}}
-
-
 # -------------------------------------------------------------------- feeds
 @router.get("/feed-health")
 async def feed_health(request: Request) -> dict[str, Any]:
     fm = _fm(request)
     report = await fm.health_report() if fm else {"ok": None, "feeds": [], "summary": {}}
     return {"ok": True, **report}
-
-
-@router.get("/cache/status")
-async def cache_status(request: Request) -> dict[str, Any]:
-    fm = _fm(request)
-    import os
-    files = {}
-    for name in ("market.json", "candles.json"):
-        path = f".cache/{name}"
-        if os.path.exists(path):
-            st = os.stat(path)
-            files[name] = {"sizeBytes": st.st_size, "modifiedAt": int(st.st_mtime * 1000)}
-        else:
-            files[name] = None
-    candle_count = sum(len(tfs) for tfs in (fm.store.all().values() if fm else []))
-    return {"ok": True, "files": files, "candleSeries": candle_count,
-            "warm": candle_count > 0}
-
-
-@router.get("/api-vault")
-async def api_vault() -> dict[str, Any]:
-    return {"ok": True, **vault_report()}
 
 
 # --------------------------------------------------------------------- auth
@@ -601,39 +453,6 @@ async def push_unsubscribe(request: Request, body: PushUnsubscribeRequest) -> di
 
 
 # ------------------------------------------------- frontend-only endpoints
-@router.get("/watchlist")
-async def watchlist(request: Request) -> dict[str, Any]:
-    """Opportunity ranking + real relative strength from live candle closes."""
-    engine = _engine(request)
-    fm = _fm(request)
-    ranked = engine.ranker.get_ranked(10) if engine else []
-    rs: list[dict[str, Any]] = []
-    if fm:
-        for sym in _cfg(request).symbols:
-            arr = fm.store.get(sym, "H1") or fm.store.get(sym, "M15")
-            if len(arr) >= 2:
-                prev, last = float(arr[-2]["close"]), float(arr[-1]["close"])
-                if prev:
-                    rs.append({"symbol": sym, "change": round((last - prev) / prev * 100, 3)})
-    rs.sort(key=lambda r: r["change"], reverse=True)
-    return {"ok": True, "opportunities": ranked, "relativeStrength": rs or None,
-            "note": None if (rs or ranked) else "insufficient data for watchlist scoring"}
-
-
-@router.get("/journal")
-async def journal(request: Request, limit: int = 500) -> dict[str, Any]:
-    """Aggregate trading-journal stats from recorded outcomes (real only)."""
-    db = _db(request)
-    rows = await asyncio.to_thread(db.get_outcomes, limit) if db else []
-    wins = sum(1 for r in rows if r.get("outcome") == "WIN")
-    losses = sum(1 for r in rows if r.get("outcome") == "LOSS")
-    breaks = sum(1 for r in rows if r.get("outcome") == "BE")
-    total = len(rows)
-    return {"ok": True, "count": total,
-            "stats": {"total": total, "wins": wins, "losses": losses, "breakEven": breaks,
-                      "winRate": round(wins / total, 4) if total else None}}
-
-
 @router.get("/desk-brief")
 async def desk_brief(request: Request) -> dict[str, Any]:
     """Session briefing composed from real engine/calendar state only."""

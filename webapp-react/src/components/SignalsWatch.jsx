@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import './signals-watch.css';
+import { isClose, leanOf, LEAN_TEXT } from '../lib/explain.js';
 
 const EVERY_MS = 10000;
 const ORDER = { ERROR: 0, SIGNAL: 1, LIVE: 2, WAIT: 3, NO_DATA: 4 };
 const STATUS = { SIGNAL: 'New signal', LIVE: 'Signal live', WAIT: 'Waiting', NO_DATA: 'No data', ERROR: 'Fault' };
-const LEAN = { LONG: 'leaning buy', SHORT: 'leaning sell', NEUTRAL: 'no lean' };
 
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -36,7 +36,7 @@ export default function SignalsWatch({ fetcher, symbols, labelOf, enabled = true
       setSetups(s.status === 'fulfilled' ? s.value?.opportunities || [] : []);
     };
     load();
-    const id = setInterval(load, EVERY_MS);
+    const id = setInterval(() => { if (!document.hidden) load(); }, EVERY_MS);
     return () => { dead = true; clearInterval(id); };
   }, [fetcher, enabled]);
 
@@ -57,13 +57,15 @@ export default function SignalsWatch({ fetcher, symbols, labelOf, enabled = true
       <ul className="sw-grid">
         {rows.map((v) => {
           const hasScore = v.score != null && v.scoreNeeded > 0;
+          const near = v.status === 'WAIT' && hasScore && isClose(v.score, v.scoreNeeded);
+          const lean = leanOf(v.lean);
           return (
             <li key={v.symbol}>
-              <button type="button" className={`sw-card sw-${v.status}`} onClick={() => onOpenChart?.(v.symbol)}>
-                <span className="sw-head"><b>{labelOf(v.symbol)}</b><span>{STATUS[v.status] || v.status}</span></span>
+              <button type="button" className={`sw-card sw-${v.status}${near ? ' sw-near' : ''}`} onClick={() => onOpenChart?.(v.symbol)}>
+                <span className="sw-head"><b>{labelOf(v.symbol)}</b><span>{near ? 'Getting close' : STATUS[v.status] || v.status}</span></span>
                 <span className="sw-sub">
-                  {LEAN[v.lean] || v.lean}
-                  {hasScore && `, score ${Math.round(v.score)} of ${Math.round(v.scoreNeeded)}`}
+                  {lean && <b className={lean === 'BUY' ? 'sw-up' : lean === 'SELL' ? 'sw-down' : ''}>{LEAN_TEXT[lean]}</b>}
+                  {hasScore && ` · score ${Math.round(v.score)} of ${Math.round(v.scoreNeeded)}`}
                 </span>
                 {hasScore && (
                   <span className="sw-bar" aria-hidden="true">

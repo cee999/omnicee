@@ -35,8 +35,7 @@ export default function DayOutlook({ fetcher, labelOf, fmtPrice }) {
           {m.cautions.map((c) => <p key={c} className="sc-fine sc-neg">{c}</p>)}
           <p className="sc-fine">Price may stop rising near <b>{price(m.levels.r1)}</b> and stop falling near <b>{price(m.levels.s1)}</b>.</p>
           <p className="sc-fine">App signal right now: <b>{m.signal || 'none, so wait'}</b>.</p>
-          <details>
-            <summary className="sc-fine">More detail</summary>
+          <div>
             <p className="sc-fine">Yesterday’s lowest and highest: {price(m.levels.yesterdayLow)} and {price(m.levels.yesterdayHigh)}.</p>
             <p className="sc-fine">A normal day moves about {price(m.typicalDayRange)}.{m.rangeUsed != null ? ` Today has used ${pc(m.rangeUsed)} of that.` : ''}</p>
             <ul className="sc-recent">
@@ -44,7 +43,7 @@ export default function DayOutlook({ fetcher, labelOf, fmtPrice }) {
             </ul>
             <p className="sc-fine">{m.frames.map((f) => `${TF[f.tf] || f.tf}: ${TREND[f.trend] || 'unclear'}`).join(' · ')}</p>
             {m.news.map((n) => <p key={n.name + n.time} className="sc-fine">News at {new Date(n.time).toISOString().slice(11, 16)} GMT: {n.name}</p>)}
-          </details>
+          </div>
         </>
       )}
     </section>

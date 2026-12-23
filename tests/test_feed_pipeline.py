@@ -10,7 +10,6 @@ import pytest
 
 from config import Settings
 from feeds import rest_pollers
-from feeds.api_vault import CATALOG
 from feeds.manager import FeedManager
 from feeds.rest_pollers import YahooQuotePoller
 from feeds.ws_feeds import FinnhubWS
@@ -144,12 +143,6 @@ def test_yahoo_quote_without_a_market_timestamp_is_not_published(monkeypatch):
 def test_usoil_is_not_sourced_from_the_uso_etf():
     ws = FinnhubWS("key", ["USOIL", "UUP", "EURUSD"], lambda *a, **k: None)
     assert "USO" not in ws.map and ws.map["UUP"] == "UUP" and ws.map["OANDA:EUR_USD"] == "EURUSD"
-
-
-def test_the_broken_fred_poller_is_gone_and_not_advertised_as_integrated():
-    assert not hasattr(rest_pollers, "FredPoller")
-    fred = next(v for v in CATALOG if v["id"] == "fred")
-    assert fred["integrated"] is False
 
 
 def test_market_rows_carry_server_tick_time(fm):

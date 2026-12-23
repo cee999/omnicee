@@ -518,23 +518,31 @@ class Orchestrator:
                     risk_failure = f"exposure: {room['reason']}"
 
         # ---- validation layers
-        mc = monte_carlo_validate(candles_dict, dir_str, entry or float(candles[-1]["close"]),
-                                  stop or float(candles[-1]["close"]) * 0.99,
-                                  [t["price"] for t in targets] or [float(candles[-1]["close"])],
-                                  simulations=self.cfg.MC_SIMULATIONS,
-                                  min_win_prob=self.cfg.MC_MIN_WIN_PROB,
-                                  min_expected_r=self.cfg.MC_MIN_EXPECTED_R)
-        bayes = bayesian_posterior(
-            {"agentAgreement": consensus.agreement, "score": score,
-             "tradeability": regime_legacy["tradeability"],
-             "rr": rr or 0, "riskRejected": (not risk_approved) and direction is not Direction.FLAT},
-            prior=self.cfg.BAYES_PRIOR, min_posterior=self.cfg.BAYES_MIN_POSTERIOR)
-        stat = statistical_validate(candles_dict, dir_str, score,
-                                    min_tests=self.cfg.STAT_MIN_TESTS,
-                                    significance=self.cfg.STAT_SIGNIFICANCE)
+        # Pure CPU work (the Monte Carlo alone is thousands of paths). Run it on a
+        # worker thread: feeds, the API and Socket.IO share this event loop, and
+        # doing it inline froze all of them for the length of every symbol.
         history = self._outcomes[:200]  # walk_forward orders them chronologically itself
-        wf = walk_forward([o for o in history if o.get("symbol") == symbol] or history,
-                          min_samples=self.cfg.WF_MIN_SAMPLES, min_wfe=self.cfg.WF_MIN_WFE)
+
+        def _validate() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+            mc = monte_carlo_validate(candles_dict, dir_str, entry or float(candles[-1]["close"]),
+                                      stop or float(candles[-1]["close"]) * 0.99,
+                                      [t["price"] for t in targets] or [float(candles[-1]["close"])],
+                                      simulations=self.cfg.MC_SIMULATIONS,
+                                      min_win_prob=self.cfg.MC_MIN_WIN_PROB,
+                                      min_expected_r=self.cfg.MC_MIN_EXPECTED_R)
+            bayes = bayesian_posterior(
+                {"agentAgreement": consensus.agreement, "score": score,
+                 "tradeability": regime_legacy["tradeability"],
+                 "rr": rr or 0, "riskRejected": (not risk_approved) and direction is not Direction.FLAT},
+                prior=self.cfg.BAYES_PRIOR, min_posterior=self.cfg.BAYES_MIN_POSTERIOR)
+            stat = statistical_validate(candles_dict, dir_str, score,
+                                        min_tests=self.cfg.STAT_MIN_TESTS,
+                                        significance=self.cfg.STAT_SIGNIFICANCE)
+            wf = walk_forward([o for o in history if o.get("symbol") == symbol] or history,
+                              min_samples=self.cfg.WF_MIN_SAMPLES, min_wfe=self.cfg.WF_MIN_WFE)
+            return mc, bayes, stat, wf
+
+        mc, bayes, stat, wf = await asyncio.to_thread(_validate)
         ensemble = ensemble_gate({
             "monteCarlo": {"approved": mc["approved"], "score": (mc.get("winProbability") or 0) * 100,
                            "penalty": mc.get("penalty", 0),

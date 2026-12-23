@@ -1,11 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useScanner } from './ScannerTab.jsx';
 import { usePoll } from '../lib/usePoll.js';
 import { SPECS, portfolioHeat, positionSize } from '../lib/risk.js';
 import './scanner.css';
 import './intel.css';
 
-const pct1 = (x) => (x == null ? '—' : `${(x * 100).toFixed(x < 0.1 ? 1 : 0)}%`);
 const sgn = (x, d = 2) => (x == null ? '—' : `${x > 0 ? '+' : ''}${x.toFixed(d)}`);
 const money = (x) => (x == null || !Number.isFinite(x) ? '—' : x.toLocaleString(undefined, { maximumFractionDigits: x >= 100 ? 0 : 2 }));
 const mins = (m) => {

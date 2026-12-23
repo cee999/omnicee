@@ -474,15 +474,6 @@ class NewsDesk:
         return {"sources": self.health, "live": live, "total": len(self.sources), "stories": len(self._stories),
                 "updatedAt": self.updated_ms}
 
-    def legacy_items(self, limit: int = 30, symbol: str | None = None) -> list[dict[str, Any]]:
-        """Shape of the old /api/news payload, so existing consumers keep working."""
-        out = []
-        for v in self.stories(limit=limit, asset=symbol if symbol in self.symbols else None):
-            out.append({"headline": v["headline"], "summary": v["summary"], "source": v["sources"][0]["name"],
-                        "url": v["sources"][0]["url"], "datetime": v["publishedAt"], "category": v["category"],
-                        "symbol": (v["assets"] or [None])[0], "score": v["impact"]["score"]})
-        return out
-
     # -- polling ----------------------------------------------------------
     async def _fetch(self, src: Source) -> list[dict[str, Any]]:
         now_ms = int(time.time() * 1000)
