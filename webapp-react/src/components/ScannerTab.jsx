@@ -184,6 +184,8 @@ function Card({ o, active, onPick, now }) {
         <div><small>Target 1</small><b className="sc-pos">{dec(o.target1)}</b></div>
         <div><small>Target 2</small><b className="sc-pos">{dec(o.target2)}</b></div>
       </div>
+      {o.signal && <p className="sc-fine"><span className={`sc-pill sc-${o.signal === 'agrees' ? 'good' : o.signal === 'conflicts' ? 'bad' : 'dim'}`}>{o.signal === 'none' ? 'No main signal yet' : `${o.signal === 'agrees' ? 'Agrees' : 'Conflicts'} with main signal`}</span></p>}
+      {o.warnings?.map((w) => <p key={w} className="sc-fine sc-neg">{w}</p>)}
       <Evidence o={o} />
       <button type="button" className="sc-more" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {open ? 'Hide details' : 'Why this setup, and how it scores'}
@@ -232,6 +234,10 @@ function RecordPanel({ record }) {
                     <span key={g} className={`sc-grade sc-g${g}`}>{g}<b>{pct(record.byGrade[g].hitRate)} · {record.byGrade[g].n}</b></span>
                   ))}
                 </div>
+                <ul className="sc-recent">
+                  {Object.entries(record.bySetup || {}).map(([k, v]) => <li key={k}>{k}: <b>{pct(v.hitRate)}</b> hit, {v.expectancyR}R average, {v.n} calls</li>)}
+                </ul>
+                {record.muted?.length > 0 && <p className="sc-fine sc-neg">Muted for losing: {record.muted.join(', ')}</p>}
                 <ul className="sc-recent">
                   {record.recent.slice(0, 6).map((r) => (
                     <li key={r.id}><span className={`sc-pill sc-${r.outcome === 'win' ? 'good' : r.outcome === 'loss' ? 'bad' : 'dim'}`}>{r.outcome === 'win' ? 'Target' : r.outcome === 'loss' ? 'Stopped' : 'Timed out'}</span>

@@ -456,6 +456,28 @@ class Database:
             log.exception("save_scan_outcome failed")
             return False
 
+    def save_open_calls(self, calls: list[dict[str, Any]]) -> bool:
+        """Calls still awaiting a result, so a restart does not drop them from the track record."""
+        db = self._db()
+        if db is None:
+            return False
+        try:
+            db.scan_state.update_one({"_id": "open"}, {"$set": {"calls": calls}}, upsert=True)
+            return True
+        except Exception:
+            log.exception("could not save open scanner calls")
+            return False
+
+    def get_open_calls(self) -> list[dict[str, Any]]:
+        db = self._db()
+        if db is None:
+            return []
+        try:
+            return list((db.scan_state.find_one({"_id": "open"}) or {}).get("calls") or [])
+        except Exception:
+            log.exception("could not read open scanner calls")
+            return []
+
     def get_scan_outcomes(self, limit: int = 500) -> list[dict[str, Any]]:
         db = self._db()
         if db is None:

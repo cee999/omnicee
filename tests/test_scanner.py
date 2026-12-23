@@ -333,6 +333,13 @@ class _MemDB:
     def get_scan_outcomes(self, limit=500):
         return list(self.rows)
 
+    def save_open_calls(self, calls):
+        self.open = calls
+        return True
+
+    def get_open_calls(self):
+        return list(getattr(self, "open", []))
+
 
 def test_track_record_survives_a_restart_via_the_database():
     db = _MemDB()

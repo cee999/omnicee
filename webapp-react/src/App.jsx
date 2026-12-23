@@ -21,6 +21,7 @@ import { errorForResponse } from './lib/http.js';
 import lazyScreen from './lib/lazyScreen.js';
 
 const MarketsHub = lazyScreen(() => import('./components/MarketsHub.jsx'));
+const DayOutlook = lazyScreen(() => import('./components/DayOutlook.jsx'));
 const NewsDesk = lazyScreen(() => import('./components/NewsDesk.jsx'));
 const EdgeTab = lazyScreen(() => import('./components/EdgeTab.jsx'));
 
@@ -2713,6 +2714,7 @@ export default function OmniceeDashboard() {
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
             <React.Suspense fallback={<WaitingForBackend label="Opening…" />}>
+            {activeTab === 'DASH' && <DayOutlook fetcher={omniFetch} labelOf={symLabel} fmtPrice={fmtPrice} />}
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
             {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} news={wire.items} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
             {activeTab === 'DASH' && (

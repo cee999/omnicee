@@ -31,6 +31,7 @@ from .core import (
     wilson,
 )
 from .edge import edge_report
+from .outlook import guard, muted_setups, symbol_outlook
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +68,8 @@ class ChartScanner:
         self.symbols = list(symbols)
         self.timeframes = [t for t in timeframes if t in TF_MS]
         self.emit = emit
+        self.state: Any = None                              # app state: engine verdicts and calendar
+        self._saved_open: frozenset[str] = frozenset()
         self.interval_s = max(2.0, interval_s)
         self.stats = FeedStats(self.name, list(self.symbols), poll_ms=int(self.interval_s * 1000))
         self.stats.enabled = bool(self.symbols and self.timeframes)
@@ -242,6 +245,9 @@ class ChartScanner:
                     "hitRate": round(wins / n, 4) if n else None, "ci95": [round(lo, 4), round(hi, 4)],
                     "expectancyR": round(sum(r["r"] for r in rows) / n, 3) if n else None}
         return {**agg(self.closed), "open": len(self._open),
+                "muted": [f"{s.replace('_', ' ')} {tf}" for s, tf in sorted(muted_setups(self.closed))],
+                "bySetup": {k: agg([r for r in self.closed if r.get("setupLabel") == k])
+                            for k in sorted({r.get("setupLabel") for r in self.closed if r.get("setupLabel")})},
                 "byGrade": {g: agg([r for r in self.closed if r["grade"] == g]) for g in ("A", "B", "C", "D")},
                 "since": min((r["firstSeen"] for r in self.closed), default=None),
                 "recent": self.closed[:12],
@@ -271,6 +277,20 @@ class ChartScanner:
                 self.closed.append(r)
         self.closed.sort(key=lambda r: r.get("closedAt", 0), reverse=True)
         self._seen.update(self._closed_ids)
+        for call in await asyncio.to_thread(self.db.get_open_calls):
+            if call.get("id") and call["id"] not in self._closed_ids:
+                self._open[call["id"]] = call
+
+    def _context(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        engine, cal = getattr(self.state, "engine", None), getattr(self.state, "calendar", None)
+        return dict(getattr(engine, "verdicts", None) or {}), list(cal.upcoming(100)) if cal else []
+
+    def day_outlook(self) -> list[dict[str, Any]]:
+        now = int(time.time() * 1000)
+        verdicts, events = self._context()
+        rows = (symbol_outlook(s, list(self.fm.store.get(s, "D1")), list(self.fm.store.get(s, "H1")),
+                               self.reads.get(s, {}), verdicts.get(s), events, now) for s in self.symbols)
+        return [r for r in rows if r]
 
     # ------------------------------------------------------------------ scan
     async def scan_once(self) -> None:
@@ -328,6 +348,9 @@ class ChartScanner:
                     "scoreBreakdown": breakdown, "price": read["price"],
                     "trend": read["trend"], "forecast": read["forecast"],
                 })
+        muted, (verdicts, events) = muted_setups(self.closed), self._context()
+        for o in opps:
+            guard(o, muted, verdicts.get(o["symbol"]), events, now_ms)
         opps.sort(key=lambda o: (-o["quality"], o["ageBars"]))
         # Track everything detected (expired or not) so the track record stays unbiased,
         # then publish only what is still fresh enough to look at.
@@ -337,6 +360,9 @@ class ChartScanner:
         self.opps = live[:80]
         self.confluence = {sym: self._confluence(sym, self.opps) for sym in self.reads}
         await self._persist(fresh)
+        changed = self.db is not None and frozenset(self._open) != self._saved_open
+        if changed and await asyncio.to_thread(self.db.save_open_calls, list(self._open.values())):
+            self._saved_open = frozenset(self._open)
         self.updated_at = now_ms
         self.scan_ms = round((time.time() - t0) * 1000, 1)
         self.stats.mark_ok()

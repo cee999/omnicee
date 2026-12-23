@@ -138,6 +138,13 @@ async def scanner_all(request: Request) -> dict[str, Any]:
     return {**sc.snapshot(), "enabled": True}
 
 
+@router.get("/day-outlook")
+async def day_outlook(request: Request) -> dict[str, Any]:
+    """What to expect today for each market: daily lean (with its tested record), levels, sessions, news."""
+    sc = getattr(request.app.state, "scanner", None)
+    return {"ok": True, "markets": sc.day_outlook() if sc else []}
+
+
 @router.get("/intel")
 async def intel(request: Request) -> dict[str, Any]:
     """Cross-market intelligence: sessions, currency strength, risk regime, movers, volatility, correlations."""
@@ -954,6 +961,7 @@ async def start_backend(app) -> dict[str, Any]:
         spawn_feed(desk)
     if not cfg.DISABLE_SCANNER:
         scanner = ChartScanner(fm, symbols, cfg.timeframes, fm.emit, cfg.SCANNER_INTERVAL_S, db=app.state.db)
+        scanner.state = app.state
         app.state.scanner = scanner
         spawn_feed(scanner)
     if not cfg.DISABLE_KRAKEN:
