@@ -182,11 +182,40 @@ def parse_feed(data: bytes, now_ms: int | None = None) -> list[dict[str, Any]]:
         title = _clean(f.get("title"), 300)
         if not title:
             continue
-        out.append({"title": title, "link": link, "summary": _clean(f.get("description") or f.get("summary") or f.get("content")),
+        out.append({"title": title, "link": link, "image": _item_image(node), "summary": _clean(f.get("description") or f.get("summary") or f.get("content")),
                     "published_ms": _parse_time_ms(f.get("pubdate") or f.get("published") or f.get("updated") or f.get("date"), now_ms)})
         if len(out) >= MAX_ITEMS_PER_FEED:
             break
     return out
+
+
+_IMG_TAG = re.compile(r"""<img[^>]+?src=["'](https://[^"']+)["']""", re.I)
+
+
+def _https(url: Any) -> str:
+    """The URL if it is a plain https link of sane length, else "" (no mixed content, no data: URIs)."""
+    u = html.unescape(str(url or "")).strip()
+    return u if u.startswith("https://") and len(u) <= 1000 else ""
+
+
+def _item_image(node: Any) -> str:
+    """A story picture from media:content / media:thumbnail / enclosure, else the first <img> in the body."""
+    bodies: list[str] = []
+    for el in node.iter():
+        tag = _local(el.tag)
+        url = _https(el.attrib.get("url"))
+        kind = f"{el.attrib.get('type', '')} {el.attrib.get('medium', '')}".lower()
+        is_picture = "image" in kind or bool(re.search(r"\.(jpe?g|png|webp|gif)(\?|$)", url, re.I))
+        if url and (tag == "thumbnail" or (tag in ("content", "enclosure") and is_picture)):
+            return url
+        if tag in ("description", "summary", "content", "encoded"):
+            bodies.append("".join(el.itertext()))
+    for body in bodies:
+        m = _IMG_TAG.search(body)
+        # 1x1 tracking pixels are not pictures
+        if m and not re.search(r"pixel|feedburner|/track", m[1], re.I):
+            return _https(m[1])
+    return ""
 
 
 # ------------------------------------------------------------------ enrichment
@@ -294,6 +323,7 @@ class _Story:
     updated_ms: int
     sources: list[dict[str, Any]] = field(default_factory=list)
     first_seen_ms: int = 0
+    image: str = ""
 
 
 class NewsDesk:
@@ -342,13 +372,15 @@ class NewsDesk:
                 e = enrich(title, it.get("summary") or "", src)
                 sid = hashlib.sha1(" ".join(sorted(toks) or [title.lower()]).encode(), usedforsecurity=False).hexdigest()[:12]
                 story = _Story(sid, title, it.get("summary") or "", src.trust, toks, e["category"], e["tags"], e["assets"],
-                               e["impact"], e["tone"], it["published_ms"], it["published_ms"], [ref], now_ms)
+                               e["impact"], e["tone"], it["published_ms"], it["published_ms"], [ref], now_ms,
+                               _https(it.get("image")))
                 self._stories[sid] = story
                 touched.append(sid)
                 continue
             if any(s["id"] == src.id and s["url"] == ref["url"] for s in story.sources):
                 continue
             story.sources.append(ref)
+            story.image = story.image or _https(it.get("image"))
             story.published_ms = min(story.published_ms, it["published_ms"])
             story.updated_ms = max(story.updated_ms, it["published_ms"])
             e = enrich(title, it.get("summary") or "", src)
@@ -392,7 +424,7 @@ class NewsDesk:
                 "assets": s.assets, "impact": s.impact, "tone": s.tone, "publishedAt": s.published_ms,
                 "updatedAt": s.updated_ms, "ageMin": round(age_min, 1), "nSources": len(s.sources),
                 "sources": sorted(s.sources, key=lambda r: r["time"]), "rank": round(self._rank(s, now_ms), 1),
-                "breaking": s.impact["level"] == "HIGH" and age_min <= 60}
+                "breaking": s.impact["level"] == "HIGH" and age_min <= 60, "image": s.image}
 
     def stories(self, limit: int = 60, category: str | None = None, asset: str | None = None,
                 impact: str | None = None, hours: float = 24, q: str | None = None, sort: str = "rank",
@@ -482,11 +514,11 @@ class NewsDesk:
         import json
         data = json.loads(body)
         if src.kind == "cryptocompare":
-            return [{"title": _clean(d.get("title"), 300), "link": d.get("url") or "", "summary": _clean(d.get("body")),
+            return [{"title": _clean(d.get("title"), 300), "link": d.get("url") or "", "summary": _clean(d.get("body")), "image": d.get("imageurl") or "",
                      "published_ms": int(d.get("published_on", 0)) * 1000 or now_ms} for d in (data.get("Data") or [])[:MAX_ITEMS_PER_FEED]
                     if isinstance(d, dict)]
         if src.kind == "finnhub":
-            return [{"title": _clean(d.get("headline"), 300), "link": d.get("url") or "", "summary": _clean(d.get("summary")),
+            return [{"title": _clean(d.get("headline"), 300), "link": d.get("url") or "", "summary": _clean(d.get("summary")), "image": d.get("image") or "",
                      "published_ms": int(d.get("datetime", 0)) * 1000 or now_ms} for d in data[:MAX_ITEMS_PER_FEED] if isinstance(d, dict)]
         raise RuntimeError(f"unknown source kind {src.kind}")
 

@@ -48,3 +48,6 @@
   .nd-side { position: sticky; top: 8px; max-height: calc(100vh - 150px); overflow-y: auto; padding-right: 4px; } .nd-list { grid-template-columns: 1fr; } .nd-pulse { margin-inline: 0; padding-inline: 0; flex-wrap: wrap; overflow: visible; }
 }
 @media (prefers-reduced-motion: reduce) { .nd-breaking { animation: none; } }
+
+/* story picture: full width on phones, fixed ratio so the list does not jump as images load */
+.nd-img { display: block; width: 100%; max-width: 520px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 10px; margin: 8px 0; background: var(--panel); }

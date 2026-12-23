@@ -224,7 +224,7 @@ def _content_security_policy(request: Request) -> str:
         ws += f" ws://{host}"
     return (
         "default-src 'self'; script-src 'self' https://s3.tradingview.com; style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data:; font-src 'self' data:; "
+        "img-src 'self' data: https:; font-src 'self' data:; "
         f"connect-src 'self'{ws} https://nfs.faireconomy.media; "
         "frame-src https://*.tradingview.com https://*.tradingview-widget.com; "
         "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'")

@@ -109,14 +109,15 @@ def test_sign_in_is_open_when_no_allow_list_is_set():
     assert s2.email_allowed("a@bank.com") and not s2.email_allowed("a@bank.com.evil.io")
 
 
-def test_csp_has_no_wildcard_connections_or_images(stack):
+def test_csp_locks_connections_and_scripts_and_allows_only_secure_pictures(stack):
     with TestClient(app) as client:
         csp = client.get("/health", headers={"host": "omnicee.example.com"}).headers["content-security-policy"]
     parts = {d.strip().split(" ")[0]: d.strip() for d in csp.split(";") if d.strip()}
     assert "https:" not in parts["connect-src"].split() and "wss:" not in parts["connect-src"].split()
     assert "wss://omnicee.example.com" in parts["connect-src"]
     assert "https://nfs.faireconomy.media" in parts["connect-src"]
-    assert "https:" not in parts["img-src"].split()
+    # News pictures are hosted on many publisher CDNs: any https image, never plain http or "*".
+    assert parts["img-src"] == "img-src 'self' data: https:"
     assert "'unsafe-inline'" not in parts["script-src"] and "'unsafe-eval'" not in csp
 
 

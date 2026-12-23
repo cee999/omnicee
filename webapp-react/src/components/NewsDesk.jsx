@@ -41,6 +41,8 @@ function Story({ s, now, labelOf, onAsset }) {
   const [open, setOpen] = useState(false);
   const [glyph, toneCls, toneTxt] = TONE[s.tone.label] || TONE.neutral;
   const main = safeUrl(s.sources[0]?.url);
+  const [badImage, setBadImage] = useState(false);
+  const image = !badImage && /^https:\/\//i.test(s.image || '') ? s.image : null;
   return (
     <article className={`nd-story nd-i-${s.impact.level.toLowerCase()}`}>
       <div className="nd-tags">
@@ -50,6 +52,7 @@ function Story({ s, now, labelOf, onAsset }) {
         <span className={`nd-tone ${toneCls}`} title={`Headline tone: ${toneTxt} (describes the words, not a price forecast)`}>{glyph}<small>tone</small></span>
         <small className="nd-age">{ago(s.publishedAt, now)}</small>
       </div>
+      {image && <img className="nd-img" src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setBadImage(true)} />}
       <h3>{main ? <a href={main} target="_blank" rel="noopener noreferrer">{s.headline}</a> : s.headline}</h3>
       {s.assets.length > 0 && (
         <div className="nd-assets" aria-label="Markets affected">
