@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
+import './expanders.css';
+import { startAutoUpdate } from './autoUpdate';
 import { registerServiceWorker } from './registerServiceWorker.js';
 import '@fontsource-variable/instrument-sans';
 import '@fontsource-variable/jetbrains-mono';
@@ -55,3 +57,4 @@ if (rootEl) {
 }
 
 registerServiceWorker();
+startAutoUpdate();

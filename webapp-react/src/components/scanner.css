@@ -151,3 +151,9 @@
 .sc-mktwrap { display: grid; gap: 6px; align-content: start; min-width: 0; }
 .sc-mktdetail { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
 .sc-mktdetail dl { margin: 0; } .sc-mktdetail dt { font-weight: 700; } .sc-mktdetail dd { margin: 0; color: var(--textDim); }
+
+/* anything that hides more information must look tappable */
+.sc-more, .nd-more, .sc-summary { box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; margin-top: 8px; padding: 0 12px; border: 1px solid var(--blue); border-radius: 10px; font-size: 13px; font-weight: 700; color: var(--blue); cursor: pointer; list-style: none; }
+.sc-more::after, .nd-more::after, .sc-summary::after { content: '▾'; }
+.sc-more[aria-expanded='true']::after, .nd-more[aria-expanded='true']::after, details[open] > .sc-summary::after { content: '▴'; }
+.sc-summary::-webkit-details-marker { display: none; }
