@@ -287,10 +287,15 @@ class ChartScanner:
 
     def day_outlook(self) -> list[dict[str, Any]]:
         now = int(time.time() * 1000)
+        memo = getattr(self, "_outlook", None)
+        if memo and now - memo[0] < 30_000:             # one calculation serves every user
+            return memo[1]
         verdicts, events = self._context()
         rows = (symbol_outlook(s, list(self.fm.store.get(s, "D1")), list(self.fm.store.get(s, "H1")),
                                self.reads.get(s, {}), verdicts.get(s), events, now) for s in self.symbols)
-        return [r for r in rows if r]
+        out = [r for r in rows if r]
+        self._outlook = (now, out) if out else None
+        return out
 
     # ------------------------------------------------------------------ scan
     async def scan_once(self) -> None:

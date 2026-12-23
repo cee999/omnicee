@@ -112,22 +112,22 @@ def symbol_outlook(symbol: str, days: list[dict[str, Any]], hours: list[dict[str
     cautions = []
     against = [f["tf"] for f in frames if bias and f["trend"] == ("DOWN" if bias > 0 else "UP")]
     if against:
-        cautions.append(f"{', '.join(against)} trend is against the daily lean")
+        cautions.append("Shorter-term charts are moving the other way")
     if signal and bias and (signal == "BUY") != (bias > 0):
-        cautions.append(f"The live {signal} signal is against the daily lean")
+        cautions.append(f"The app's {signal} signal points the other way")
     if used is not None and used >= 0.9:
-        cautions.append("Today has already moved about as far as a normal day")
+        cautions.append("The price has already moved a lot today")
     todays = sorted((e for e in events if e.get("impact") == "high" and e.get("currency") in currencies(symbol)
                      and e["time"] // DAY == today), key=lambda e: e["time"])
     if todays:
-        cautions.append("High-impact news today can override the charts")
+        cautions.append("Big news today. Prices may jump suddenly")
     record = bias_record(done)
     if bias == 0:
-        text = "The daily chart is mixed. Expect two-way trading; wait for a signal."
+        text = "No clear direction today. Better to wait."
     else:
-        text = f"The daily chart leans {word.lower()}."
+        text = f"The price has been moving {word.lower()} over recent days."
         if not record["proven"]:
-            text += " In past data this lean has not clearly beaten a coin flip, so treat it as context only."
+            text += " This is not a reliable guide on its own."
     return {"symbol": symbol, "bias": word, "summary": text, "record": record, "signal": signal, "cautions": cautions,
             "typicalDayRange": adr, "rangeUsed": used, "frames": frames, "sessions": sessions(hours, now),
             "levels": {"yesterdayHigh": y["high"], "yesterdayLow": y["low"], "pivot": pivot,
