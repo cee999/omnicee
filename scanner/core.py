@@ -441,8 +441,10 @@ def detect_live(ctx: Ctx, tf_ms: int, now_ms: int, max_age: int = 8) -> list[Eve
     found: dict[tuple[str, int], Event] = {}
     for setup, (lg, sh) in masks.items():
         for d, mask in ((1, lg), (-1, sh)):
-            for j in range(max(30, ctx.n - 1 - max_age), ctx.n):
-                if not mask[j] or (setup, d) in found:
+            # Newest first, and only where the condition switches on: an older firing of the
+            # same setup must not hide a new one, and an unbroken run counts once.
+            for j in range(ctx.n - 1, max(30, ctx.n - 1 - max_age) - 1, -1):
+                if not mask[j] or mask[j - 1] or (setup, d) in found:
                     continue
                 entry = float(ctx.c[j])
                 sd = STOP_ATR * float(ctx.atr[j])

@@ -146,3 +146,8 @@
 .sc-group { display: grid; gap: 8px; min-width: 0; }
 .sc-grouphead { margin: 0; font-size: 13px; font-weight: 700; color: var(--textDim); border-bottom: 1px solid var(--border); padding-bottom: 5px; display: flex; justify-content: space-between; }
 .sc-now { padding: 0 12px 8px; }
+
+/* market detail */
+.sc-mktwrap { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.sc-mktdetail { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
+.sc-mktdetail dl { margin: 0; } .sc-mktdetail dt { font-weight: 700; } .sc-mktdetail dd { margin: 0; color: var(--textDim); }

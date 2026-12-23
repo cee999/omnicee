@@ -20,10 +20,10 @@ def _opp(oid: str, opened: int, confirmed: bool = True) -> dict:
 
 
 def test_setup_is_dated_from_candle_close_and_expires():
-    fresh, old = _opp("new", NOW - 2 * H1), _opp("old", NOW - LIVE_TTL_MS["H1"] - H1)
+    fresh, old = _opp("new", NOW - H1 - H1 // 2), _opp("old", NOW - LIVE_TTL_MS["H1"] - H1)
     live = _scanner()._stamp([fresh, old], NOW)
     assert [o["id"] for o in live] == ["new"]
-    assert fresh["signaledAt"] == NOW - H1
+    assert fresh["signaledAt"] == NOW - H1 // 2
     assert fresh["expiresAt"] == fresh["signaledAt"] + LIVE_TTL_MS["H1"]
 
 

@@ -42,8 +42,11 @@ MAX_CLOSED = 500
 _MIN, _HOUR = 60_000, 3_600_000
 # How long a setup stays on the LIVE board after it fired. Past this the entry price is old news.
 # Expiry only hides the card: the call is still tracked to its stop/target/timeout for the record.
-LIVE_TTL_MS = {"M5": 30 * _MIN, "M15": _HOUR, "M30": 2 * _HOUR, "H1": 4 * _HOUR, "H4": 12 * _HOUR, "D1": 24 * _HOUR}
-DEFAULT_TTL_MS = 4 * _HOUR
+LIVE_TTL_MS = {"M5": 10 * _MIN, "M15": 30 * _MIN, "M30": 45 * _MIN, "H1": _HOUR, "H4": _HOUR, "D1": _HOUR}
+DEFAULT_TTL_MS = _HOUR
+LATE_AT_R = 0.5       # price already this far toward the target (in risk units): too late to enter
+# Gold results recorded before this moment were measured on mixed futures and spot prices.
+GOLD_CLEAN_FROM_MS = 1_797_910_532_000
 VERDICT_POINTS = {"supportive": 25, "mixed": 10, "insufficient": 0, "unsupported": -20}
 
 
@@ -77,6 +80,7 @@ class ChartScanner:
         self.opps: list[dict[str, Any]] = []
         self.expired = 0                                    # setups held back from the board last scan
         self._first_seen: dict[str, int] = {}               # forming setups only: id -> first sighting
+        self.late = 0                                       # fresh, but price has already run
         self.updated_at = 0
         self.scan_ms = 0.0
         self._cache: dict[tuple[str, str], dict[str, Any]] = {}
@@ -170,6 +174,24 @@ class ChartScanner:
                 live.append(o)
         self._first_seen = forming
         return live
+
+    @staticmethod
+    def _late(o: dict[str, Any]) -> bool:
+        risk = abs(o["entry"] - o["stop"])
+        run = (o["price"] - o["entry"]) * (1 if o["direction"] == "BUY" else -1)
+        return bool(risk) and run > LATE_AT_R * risk
+
+    def _watching(self) -> list[dict[str, Any]]:
+        """Open calls and where price stands on each, in risk units, newest first."""
+        out = []
+        for call in sorted(self._open.values(), key=lambda c: c["triggeredAt"], reverse=True)[:20]:
+            px = (self.fm.store.last_prices.get(call["symbol"]) or {}).get("price")
+            risk = abs(call["entry"] - call["stop"])
+            d = 1 if call["direction"] == "BUY" else -1
+            out.append({**{k: call[k] for k in ("id", "symbol", "timeframe", "setupLabel", "direction",
+                                                "entry", "stop", "target1", "triggeredAt")},
+                        "nowR": round(d * (px - call["entry"]) / risk, 2) if px and risk else None})
+        return out
 
     # ------------------------------------------------------------ confluence
     def _confluence(self, symbol: str, opps: list[dict[str, Any]]) -> dict[str, Any]:
@@ -271,14 +293,17 @@ class ChartScanner:
         except Exception:
             log.exception("could not restore scan outcomes")
             return
+        def mixed(c: dict[str, Any]) -> bool:
+            return c.get("symbol") == "XAUUSD" and c.get("firstSeen", 0) < GOLD_CLEAN_FROM_MS
+
         for r in rows:
-            if r.get("id") and r["id"] not in self._closed_ids and r.get("outcome") in ("win", "loss", "timeout"):
+            if not mixed(r) and r.get("id") and r["id"] not in self._closed_ids and r.get("outcome") in ("win", "loss", "timeout"):
                 self._closed_ids.add(r["id"])
                 self.closed.append(r)
         self.closed.sort(key=lambda r: r.get("closedAt", 0), reverse=True)
         self._seen.update(self._closed_ids)
         for call in await asyncio.to_thread(self.db.get_open_calls):
-            if call.get("id") and call["id"] not in self._closed_ids:
+            if not mixed(call) and call.get("id") and call["id"] not in self._closed_ids:
                 self._open[call["id"]] = call
 
     def _context(self) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -362,7 +387,9 @@ class ChartScanner:
         fresh = self._track(opps[:80], now_ms)
         live = self._stamp(opps, now_ms)
         self.expired = len(opps) - len(live)
-        self.opps = live[:80]
+        on_time = [o for o in live if not self._late(o)]
+        self.late = len(live) - len(on_time)
+        self.opps = on_time[:80]
         self.confluence = {sym: self._confluence(sym, self.opps) for sym in self.reads}
         await self._persist(fresh)
         changed = self.db is not None and frozenset(self._open) != self._saved_open
@@ -408,7 +435,7 @@ class ChartScanner:
                        for tf, r in tfs.items()} for s, tfs in self.reads.items()}
         return {"ok": True, "updatedAt": self.updated_at, "scanMs": self.scan_ms,
                 "seriesScanned": sum(len(v) for v in self.reads.values()),
-                "timeframes": self.timeframes, "opportunities": self.opps, "expired": self.expired, "reads": compact,
+                "timeframes": self.timeframes, "opportunities": self.opps, "expired": self.expired, "late": self.late, "watching": self._watching(), "reads": compact,
                 "confluence": self.confluence, "record": self.record()}
 
     def detail(self, symbol: str, timeframe: str) -> dict[str, Any] | None:

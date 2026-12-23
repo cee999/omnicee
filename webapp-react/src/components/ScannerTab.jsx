@@ -254,10 +254,53 @@ function RecordPanel({ record }) {
   );
 }
 
+/** Plain reading of one market, built only from the scanner's own numbers. */
+export function marketStory(reads = {}) {
+  const have = TFS.filter((tf) => reads[tf]);
+  if (!have.length) return ['Not enough price history to read this market yet.'];
+  const of = (trend) => have.filter((tf) => reads[tf].trend === trend);
+  const up = of('UP'); const down = of('DOWN');
+  const out = [];
+  if (up.length && down.length) out.push(`Timeframes disagree: up on ${up.join(', ')}, down on ${down.join(', ')}.`);
+  else if (up.length) out.push(`Trending up on ${up.join(', ')}, with no timeframe trending down.`);
+  else if (down.length) out.push(`Trending down on ${down.join(', ')}, with no timeframe trending up.`);
+  else out.push('No timeframe is trending; price is ranging.');
+  const main = reads.H1 ? 'H1' : have[0];
+  const r = reads[main];
+  if (r.rsi >= 70) out.push(`${main} RSI ${r.rsi} is stretched upward, so buying here is chasing.`);
+  else if (r.rsi != null && r.rsi <= 30) out.push(`${main} RSI ${r.rsi} is stretched downward, so selling here is chasing.`);
+  if (r.squeeze) out.push(`${main} volatility is compressed; a larger move often follows, direction unknown.`);
+  const near = (lv, name) => { if (lv?.distAtr != null && lv.distAtr <= 1) out.push(`Price is close to ${name} at ${dec(lv.price)} (${lv.touches} touches, ${main}).`); };
+  near(r.nearestSupport, 'support');
+  near(r.nearestResistance, 'resistance');
+  return out;
+}
+
+function MarketDetail({ reads }) {
+  return (
+    <div className="sc-mktdetail">
+      <ul className="sc-reasons">{marketStory(reads).map((s) => <li key={s}>{s}</li>)}</ul>
+      {TFS.filter((tf) => reads[tf]).map((tf) => {
+        const r = reads[tf];
+        return (
+          <dl key={tf}>
+            <dt>{tf} <span className={`sc-t${r.trend}`}>{r.trend}</span></dt>
+            <dd>RSI {r.rsi ?? '—'} · {r.squeeze ? 'squeeze' : `${r.atrPct}% ATR`} · {r.lastCandle}</dd>
+            <dd>Support {dec(r.nearestSupport?.price)} · Resistance {dec(r.nearestResistance?.price)}</dd>
+            {r.probUp != null && <dd>{pct(r.probUp)} of similar past cases closed higher 12 bars later</dd>}
+          </dl>
+        );
+      })}
+    </div>
+  );
+}
+
 function MarketCard({ symbol, label, snap, onPick, risk }) {
+  const [open, setOpen] = useState(false);
   const c = snap?.confluence?.[symbol];
   const reads = snap?.reads?.[symbol] || {};
   return (
+    <div className="sc-mktwrap">
     <button type="button" className="sc-mkt" onClick={() => onPick(symbol)}>
       <span className="sc-mkthead"><b>{label}</b>{c && <span className={`sc-pill sc-bc-${BIAS_TONE[c.label]}`}>{c.label} {c.score > 0 ? '+' : ''}{c.score}</span>}</span>
       <span className="sc-tfdots" aria-label="Trend by timeframe">
@@ -277,6 +320,9 @@ function MarketCard({ symbol, label, snap, onPick, risk }) {
         <span>{reads.H1?.probUp == null ? '—' : <span className={reads.H1.probUp >= 0.5 ? 'sc-pos' : 'sc-neg'}>{pct(reads.H1.probUp)} up next 12h</span>}</span>
       </span>
     </button>
+    <button type="button" className="sc-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Hide detail' : `${label} in detail`}</button>
+    {open && <MarketDetail reads={reads} />}
+    </div>
   );
 }
 
@@ -383,6 +429,7 @@ export default function ScannerTab({ fetcher, symbols, theme, symbol: symbolProp
           <div className="sc-list">{g.items.map((o) => <Card key={o.id} o={o} active={sel?.id === o.id} onPick={pick} now={t} />)}</div>
         </div>
       ))}
+      {snap?.late > 0 && <p className="sc-fine">{snap.late} setup{snap.late > 1 ? 's' : ''} not shown because price has already moved too far from the entry.</p>}
       {snap?.expired > 0 && <p className="sc-fine">{snap.expired} older setup{snap.expired > 1 ? 's' : ''} cleared from this list. Confirmed ones are still tracked in the record below.</p>}
       <BiasStrip confluence={snap?.confluence} symbols={symbols} labelOf={labelOf} symbol={symbol} onPick={pickMarket} />
       <RecordPanel record={snap?.record} />

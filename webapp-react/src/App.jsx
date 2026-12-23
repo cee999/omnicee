@@ -19,6 +19,7 @@ const MarketsHub = lazyScreen(() => import('./components/MarketsHub.jsx'));
 const DayOutlook = lazyScreen(() => import('./components/DayOutlook.jsx'));
 const NewsDesk = lazyScreen(() => import('./components/NewsDesk.jsx'));
 const EdgeTab = lazyScreen(() => import('./components/EdgeTab.jsx'));
+const ScannerResults = lazyScreen(() => import('./components/ScannerResults.jsx'));
 
 const SYMBOLS = ['XAUUSD', 'BTCUSDT', 'ETHUSDT', 'EURUSD', 'GBPUSD', 'USDJPY', 'USOIL', 'UUP'];
 const SYMBOL_LABEL = { UUP: 'UUP', XAUUSD: 'GOLD', USOIL: 'OIL', BTCUSDT: 'BTC', ETHUSDT: 'ETH' };
@@ -2287,7 +2288,12 @@ export default function OmniceeDashboard() {
               />
             )}
             {activeTab === 'MARKETS' && <MarketsHub fetcher={omniFetch} labelOf={symLabel} now={feed.now} />}
-            {activeTab === 'EDGE' && <EdgeTab fetcher={omniFetch} labelOf={symLabel} />}
+            {activeTab === 'EDGE' && (
+              <>
+                <ScannerResults fetcher={omniFetch} labelOf={symLabel} onOpenChart={openChart} />
+                <EdgeTab fetcher={omniFetch} labelOf={symLabel} />
+              </>
+            )}
             {activeTab === 'SIGNALS' && (
               <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
             )}

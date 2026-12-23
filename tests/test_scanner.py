@@ -22,7 +22,7 @@ from scanner.core import (
     trend_state,
     wilson,
 )
-from scanner.service import ChartScanner
+from scanner.service import GOLD_CLEAN_FROM_MS, ChartScanner
 
 H = 3_600_000
 T0 = 1_700_000_000_000 // H * H
@@ -344,12 +344,20 @@ class _MemDB:
 def test_track_record_survives_a_restart_via_the_database():
     db = _MemDB()
     sc, _ = _scanner({("XAUUSD", "H1"): [_bar(0, 99, 101), _bar(1, 99.5, 103.4)]}, db=db)
-    sc._open["x"] = _call("x")
+    sc._open["x"] = _call("x", firstSeen=GOLD_CLEAN_FROM_MS)
     asyncio.run(sc._persist(sc._track([], 10)))
     assert db.rows and db.rows[0]["outcome"] == "win"
     reborn, _ = _scanner({}, db=db)                      # fresh process, empty memory
     asyncio.run(reborn._restore())
     assert reborn.record()["n"] == 1 and "x" in reborn._closed_ids
+
+
+def test_gold_results_from_mixed_prices_are_not_restored():
+    db = _MemDB()
+    db.rows.append(_call("old") | {"outcome": "loss", "r": -1.0, "closedAt": 1})
+    sc, _ = _scanner({}, db=db)
+    asyncio.run(sc._restore())
+    assert sc.record()["n"] == 0
 
 
 def test_restricted_live_pass_matches_the_full_computation():
