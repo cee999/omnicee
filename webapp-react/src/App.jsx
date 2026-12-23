@@ -923,7 +923,7 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
 
           <div className="lg-foot">
             On a phone, use Add to Home Screen. On a computer, use the install icon in the address bar.<br />
-            Developed by James Yelbert
+            <strong style={{ display: 'block', marginTop: 8, fontSize: 14, fontWeight: 800, color: 'var(--text)' }}>Developed by James Yelbert</strong>
           </div>
         </form>
       </main>
@@ -2295,8 +2295,9 @@ export default function OmniceeDashboard() {
             </React.Suspense>
           </ErrorBoundary>
         </div>
-        <div className="omni-hide-xs flex items-center justify-center gap-2 py-0.5 border-t font-mono text-[8px] uppercase tracking-wider" style={{ borderColor: 'var(--border)', color: 'var(--textFaint)' }}>
-          <span>OMNICEE</span><span>·</span><span>Developed by James Yelbert</span><span>·</span><span title="Version of the app running on this device">build {typeof __OMNI_BUILD__ === 'string' ? __OMNI_BUILD__ : 'dev'}</span>
+        <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 px-2 py-1.5 border-t" style={{ borderColor: 'var(--border)' }}>
+          <strong style={{ color: 'var(--text)', fontSize: 13, fontWeight: 800 }}>Developed by James Yelbert</strong>
+          <span className="omni-hide-xs font-mono" style={{ color: 'var(--textFaint)', fontSize: 9 }} title="Version of the app running on this device">OMNICEE build {typeof __OMNI_BUILD__ === 'string' ? __OMNI_BUILD__ : 'dev'}</span>
         </div>
         <NavBar active={activeTab} onSelect={setActiveTab} />
       </div>
