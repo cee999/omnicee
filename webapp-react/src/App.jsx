@@ -945,18 +945,8 @@ function LoginGate({ onAuthed, theme, onToggleTheme }) {
       const data = await r.json().catch(() => ({}));
       if (!r.ok || !data.ok) {
         const raw = data.error || `Could not send code (HTTP ${r.status})`;
-        if (/email delivery failed/i.test(raw)) {
-          throw new Error(
-            'Email delivery failed. Brevo rejected the send - check that the Brevo API key has SMTP permission and that the account is within its sending limits. You can also enable ALLOW_DEV_OTP for on-screen codes.'
-          );
-        }
-        if (/Email not configured/i.test(raw)) {
-          throw new Error(
-            'Email provider rejected this address. Verify EMAIL_FROM as a sender in Brevo, or enable ALLOW_DEV_OTP for on-screen codes.'
-          );
-        }
-        if (/OTP_PEPPER|Email not configured/i.test(raw)) {
-          throw new Error('Server email auth is misconfigured (OTP_PEPPER / BREVO_API_KEY). Check Render env vars.');
+        if (/email delivery failed|Email not configured|OTP_PEPPER/i.test(raw)) {
+          throw new Error('We could not send your code right now. Please try again in a few minutes.');
         }
         throw new Error(friendlyAuthError(raw));
       }
@@ -2650,13 +2640,14 @@ export default function OmniceeDashboard() {
     if (SYMBOLS.includes(val)) { openChart(val); return; }
   }, [openChart]);
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await fetch(API_BASE + '/api/auth/email/logout', {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-    } catch (_) { /* local clear is enough */ }
+  const handleLogout = useCallback(() => {
+    // Sign out on screen at once; the server is told in the background. Waiting for it
+    // made the button hang for as long as a sleeping server took to wake.
+    fetch(API_BASE + '/api/auth/email/logout', {
+      method: 'POST',
+      headers: authHeaders(),   // read now, before the session is cleared
+      keepalive: true,          // still delivered if the tab is closed right after
+    }).catch(() => { /* this device is signed out either way */ });
     setSession(null);
     setUser(null);
   }, []);
@@ -2699,19 +2690,18 @@ export default function OmniceeDashboard() {
       {feed.wakingBackend && (
         <div className="px-4 py-2 font-mono text-[11px] border-b" style={{ borderColor: 'var(--border)', color: 'var(--gold)', background: 'var(--panel2)' }}>
           {feed.wakeAttempts > 10
-            ? `Still waking the server up (attempt ${feed.wakeAttempts}) — free hosting can take a couple minutes after being idle. Not stuck, still retrying.`
-            : 'Connecting to server… prices and signals appear when the backend is awake (can take up to a minute on free hosting).'}
+            ? 'Still connecting. This is taking longer than usual; we are retrying automatically.'
+            : 'Connecting to the server. Prices and signals will appear in a moment.'}
         </div>
       )}
       {pricesDead && (
         <div className="px-4 py-2 font-mono text-[11px] border-b" style={{ borderColor: 'var(--coral)', color: 'var(--coral)', background: 'rgba(255,84,112,0.08)' }}>
-          No live prices. TradingView quotes load after the server wakes. Attach OmniceeEA in MT5 for broker-true gold/FX.
+          Live prices are unavailable right now. Nothing shown here should be traded on until they return.
         </div>
       )}
       {feed.eaAuthIssue && (
         <div className="px-4 py-2 font-mono text-[11px] border-b" style={{ borderColor: 'var(--border)', color: 'var(--coral)', background: 'var(--panel2)' }}>
-          MT5 EA is being rejected by the server ({feed.eaAuthIssue.failures} failed attempts) — chart and prices are running on Deriv only.
-          Your EA's secret likely doesn't match this deployment's EA_SECRET. Recompile mt5/OmniceeEA.mq5 and re-enter the secret in the EA's Inputs tab in MT5.
+          The broker (MT5) price link is not connected, so prices are coming from the backup feeds.
         </div>
       )}
       <MarketTape
