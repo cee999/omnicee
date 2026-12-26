@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronDown, ArrowUpRight } from 'lucide-react';
 import './decision-desk.css';
-import { buildLedger, headline, rowSummary, setupIssues, ago, LEAN_TEXT } from '../lib/explain.js';
+import { buildLedger, headline, rowSummary, ago, LEAN_TEXT } from '../lib/explain.js';
 
 const VERDICT_TEXT = {
   signal: 'Signal',
@@ -83,61 +83,6 @@ function Row({ row, open, onToggle, fmtPrice, fmtPct, onOpenChart, now }) {
   );
 }
 
-function Pulse({ engine, feedHealth, accountBalance, quotes, now }) {
-  const items = [];
-  const cycle = engine?.lastCycle;
-  if (engine?.bootGraceRemainingMs > 0) {
-    items.push({ tone: 'warn', label: 'Analysis engine', value: `Warming up, ready in ${Math.ceil(engine.bootGraceRemainingMs / 1000)} s` });
-  } else if (cycle) {
-    items.push({
-      tone: cycle.errors > 0 ? 'bad' : 'ok', label: 'Analysis engine',
-      value: `${cycle.analyzed} markets checked in ${(cycle.durationMs / 1000).toFixed(1)} s${cycle.errors > 0 ? `, ${cycle.errors} failed` : ''}`,
-      sub: ago(cycle.at, now),
-    });
-  } else {
-    items.push({ tone: 'warn', label: 'Analysis engine', value: 'Waiting for the first cycle' });
-  }
-  const cb = engine?.circuitBreaker;
-  if (cb) {
-    const closed = String(cb.state).toUpperCase() === 'CLOSED';
-    items.push({
-      tone: closed ? 'ok' : 'bad', label: 'Trading limits',
-      value: closed ? 'Open for new signals' : `Halted (${String(cb.state).toLowerCase()})`,
-      sub: `${cb.tradesToday ?? 0} trades today, ${cb.consecLoss ?? 0} losses in a row`,
-    });
-  }
-  const feeds = Array.isArray(feedHealth) ? feedHealth.filter((f) => f.enabled !== false) : [];
-  if (feeds.length) {
-    const up = feeds.filter((f) => f.connected).length;
-    const down = feeds.filter((f) => !f.connected).map((f) => f.name);
-    items.push({
-      tone: up === feeds.length ? 'ok' : up === 0 ? 'bad' : 'warn', label: 'Data feeds',
-      value: `${up} of ${feeds.length} connected`,
-      sub: down.length ? `Not connected: ${down.slice(0, 3).join(', ')}${down.length > 3 ? ` and ${down.length - 3} more` : ''}` : null,
-    });
-  }
-  const sources = [...new Set(Object.values(quotes || {}).map((q) => q?.source).filter(Boolean))];
-  if (sources.length) {
-    items.push({ tone: sources.includes('mt5_ea') ? 'ok' : 'warn', label: 'Prices', value: sources.includes('mt5_ea') ? 'Live from your MT5 broker' : 'From public feeds, not your broker' });
-  }
-  items.push({ tone: accountBalance != null ? 'ok' : 'warn', label: 'Account balance', value: accountBalance != null ? 'Synced from MT5' : 'Not synced yet' });
-  return (
-    <section className="dk-card dk-side" aria-labelledby="dk-pulse-h">
-      <h2 id="dk-pulse-h" className="dk-h2 font-display">System health</h2>
-      <ul className="dk-pulse">
-        {items.map((it) => (
-          <li key={it.label} className={`tone-${it.tone}`}>
-            <span className="dk-pdot" aria-hidden="true" />
-            <span className="dk-plabel">{it.label}</span>
-            <span className="dk-pvalue">{it.value}</span>
-            {it.sub && <span className="dk-psub">{it.sub}</span>}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 function eventTime(e) {
   const raw = e.time || e.datetime || e.date || e.timestamp || e.at;
   const d = raw ? new Date(raw) : null;
@@ -170,14 +115,13 @@ function Upcoming({ calendar, deskBrief }) {
 
 export default function DecisionDesk({
   symbols, labelOf, fmtPrice, fmtPct, verdicts, signals, quotes, prices, changes,
-  engine, feedHealth, accountBalance, deskBrief, calendar, now, onOpenChart,
+  deskBrief, calendar, now, onOpenChart,
 }) {
   const [openSym, setOpenSym] = useState(null);
   const rows = useMemo(
     () => buildLedger({ symbols, labelOf, verdicts, signals, quotes, prices, changes }),
     [symbols, labelOf, verdicts, signals, quotes, prices, changes],
   );
-  const issues = setupIssues(rows);
   const analysed = rows.filter((r) => r.verdict !== 'pending' && r.verdict !== 'error').length;
   const lastAt = rows.reduce((m, r) => Math.max(m, Number(r.at) || 0), 0);
   return (
@@ -191,12 +135,6 @@ export default function DecisionDesk({
       </header>
       <div className="dk-grid">
         <div className="dk-main">
-          {issues.length > 0 && (
-            <div className="dk-setup" role="status">
-              <strong>Finish setup to receive sized signals.</strong>
-              <span>{issues[0].text}. Attach OmniceeEA in MT5 and it syncs on its own.</span>
-            </div>
-          )}
           <section className="dk-card" aria-label="Markets">
             <ul className="dk-list">
               {rows.map((row) => (
@@ -211,7 +149,6 @@ export default function DecisionDesk({
           </section>
         </div>
         <aside className="dk-aside">
-          <Pulse engine={engine} feedHealth={feedHealth} accountBalance={accountBalance} quotes={quotes} now={now} />
           <Upcoming calendar={calendar} deskBrief={deskBrief} />
         </aside>
       </div>

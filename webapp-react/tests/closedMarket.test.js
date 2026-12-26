@@ -9,3 +9,10 @@ describe('closed markets on Home', () => {
     expect(headline(rows)).toBe('Markets are closed.');
   });
 });
+
+describe('ended signals', () => {
+  it('are not counted as live while the engine warms up', () => {
+    const [row] = buildLedger({ symbols: ['BTCUSDT'], signals: [{ symbol: 'BTCUSDT', action: 'SELL', open: false }] });
+    expect(row.verdict).toBe('pending');
+  });
+});

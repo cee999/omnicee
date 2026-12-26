@@ -237,6 +237,10 @@ async def signals(request: Request, symbol: str | None = None, limit: int = 100)
         rows = kept[:max(1, min(200, limit))]
         if rows:
             source = "memory"
+    # which of these are still running (not yet at stop or target, not expired)
+    lifecycle = getattr(engine, "lifecycle", None)
+    running = {s.signal_id for s in lifecycle.open_signals(excluding="")} if lifecycle else set()
+    rows = [{**r, "open": r.get("id") in running} for r in rows]
     return {"ok": True, "signals": rows, "count": len(rows), "source": source,
             "note": None if rows else "no signals yet — gates may be holding"}
 

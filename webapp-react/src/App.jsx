@@ -17,6 +17,7 @@ import lazyScreen from './lib/lazyScreen.js';
 
 const MarketsHub = lazyScreen(() => import('./components/MarketsHub.jsx'));
 const DayOutlook = lazyScreen(() => import('./components/DayOutlook.jsx'));
+const ApprovedSignals = lazyScreen(() => import('./components/ApprovedSignals.jsx'));
 const NewsDesk = lazyScreen(() => import('./components/NewsDesk.jsx'));
 const EdgeTab = lazyScreen(() => import('./components/EdgeTab.jsx'));
 const ScannerResults = lazyScreen(() => import('./components/ScannerResults.jsx'));
@@ -2275,6 +2276,7 @@ export default function OmniceeDashboard() {
         <div className="omni-main omni-scroll">
           <ErrorBoundary key={activeTab} label={activeTab}>
             <React.Suspense fallback={<WaitingForBackend label="Opening…" />}>
+            {activeTab === 'DASH' && <ApprovedSignals signals={feed.signals} labelOf={symLabel} fmtPrice={fmtPrice} onOpenChart={openChart} />}
             {activeTab === 'DASH' && <DayOutlook fetcher={omniFetch} labelOf={symLabel} fmtPrice={fmtPrice} />}
             {activeTab === 'DASH' && <ScannerStrip fetcher={omniFetch} onOpen={() => setActiveTab('SCAN')} />}
             {activeTab === 'SCAN' && <ScannerTab fetcher={omniFetch} news={wire.items} symbols={SYMBOLS} labelOf={symLabel} theme={theme} symbol={chartSymbol} onSymbolChange={setChartSymbol} now={feed.now} />}
@@ -2282,7 +2284,6 @@ export default function OmniceeDashboard() {
               <DecisionDesk
                 symbols={SYMBOLS} labelOf={symLabel} fmtPrice={fmtPrice} fmtPct={fmtPct}
                 verdicts={feed.verdicts} signals={feed.signals} quotes={feed.quotes} prices={feed.prices} changes={feed.changes}
-                engine={feed.engineHealth} feedHealth={feed.feedHealth} accountBalance={feed.accountBalance}
                 deskBrief={feed.deskBrief} calendar={feed.calendar} now={feed.now || Date.now()}
                 onOpenChart={openChart}
               />
@@ -2294,8 +2295,12 @@ export default function OmniceeDashboard() {
                 <EdgeTab fetcher={omniFetch} labelOf={symLabel} />
               </>
             )}
+            {activeTab === 'SIGNALS' && <ApprovedSignals signals={feed.signals} labelOf={symLabel} fmtPrice={fmtPrice} onOpenChart={openChart} earlier={10} />}
             {activeTab === 'SIGNALS' && (
-              <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
+              <details>
+                <summary className="sc-more">Market watch and technical details</summary>
+                <SignalsTab signals={feed.signals} prices={feed.prices} quotes={feed.quotes} analysisLive={feed.analysisLive} socketLive={feed.socketLive} mode={feed.mode} onOpenChart={openChart} />
+              </details>
             )}
             {activeTab === 'NEWS' && <NewsDesk fetcher={omniFetch} labelOf={symLabel} now={feed.now} />}
             </React.Suspense>

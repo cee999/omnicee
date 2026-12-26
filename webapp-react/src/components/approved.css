@@ -1,0 +1,16 @@
+.ap { margin: 12px; }
+.ap-title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 20px; font-weight: 800; }
+.ap-count { padding: 1px 10px; border-radius: 99px; border: 1px solid var(--emerald); color: var(--emerald); font-size: 14px; }
+.ap-sub { margin: 16px 0 8px; font-size: 14px; color: var(--textDim); }
+.ap-none { padding: 16px; border: 1px dashed var(--textDim); border-radius: 12px; color: var(--textDim); }
+.ap-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); margin: 0; padding: 0; list-style: none; }
+.ap-card { padding: 14px; border-radius: 14px; background: var(--panel); border: 2px solid var(--emerald); }
+.ap-sell { border-color: #ef4d68; }
+.ap-past { opacity: .7; border-width: 1px; }
+.ap-head { display: flex; align-items: center; gap: 10px; font-size: 19px; }
+.ap-buy .ap-side { color: var(--emerald); } .ap-sell .ap-side { color: #ef4d68; }
+.ap-state { margin-left: auto; font-size: 12.5px; font-weight: 700; color: var(--textDim); }
+.ap-levels { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0; }
+.ap-levels dt { font-size: 12px; color: var(--textDim); } .ap-levels dd { margin: 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ap-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--textDim); }
+.ap-foot button { min-height: 44px; padding: 0 14px; border: 1px solid var(--blue); border-radius: 10px; color: var(--blue); font-weight: 700; }

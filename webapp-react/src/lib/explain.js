@@ -80,7 +80,7 @@ export const LEAN_TEXT = { BUY: '▲ Leaning buy', SELL: '▼ Leaning sell', NEU
 function liveSignalFor(signals, symbol) {
   const list = Array.isArray(signals) ? signals : [];
   return list.find((s) => s && s.symbol === symbol && leanOf(s.action || s.direction) && leanOf(s.action || s.direction) !== 'NEUTRAL' &&
-    !s.outcome && !/closed|expired|stopped|hit/i.test(String(s.status || ''))) || null;
+    s.open !== false && !s.outcome && !/closed|expired|stopped|hit/i.test(String(s.status || ''))) || null;
 }
 
 /**
