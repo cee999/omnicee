@@ -99,14 +99,16 @@ export function buildLedger({ symbols, labelOf = (s) => s, verdicts = {}, signal
     const score = v?.score != null && Number.isFinite(Number(v.score)) ? Number(v.score) : null;
     const sig = v ? null : liveSignalFor(signals, symbol);
     let verdict = 'pending';
+    const closed = v?.status === 'CLOSED';
     if (v?.status === 'SIGNAL' || sig) verdict = 'signal';
     else if (v?.status === 'LIVE') verdict = 'live';
+    else if (closed) verdict = 'closed';
     else if (v?.status === 'ERROR') verdict = 'error';
     else if (v?.status === 'WAIT') {
       if (score != null && score >= threshold) verdict = 'blocked';
       else verdict = isClose(score, threshold) ? 'near' : 'waiting';
     }
-    const analysed = verdict !== 'pending' && verdict !== 'error';
+    const analysed = verdict !== 'pending' && verdict !== 'error' && !closed;
     const lean = analysed ? leanOf(v ? v.lean : sig.action || sig.direction) : null;
     return {
       symbol, label: labelOf(symbol), verdict, score, threshold, lean,
@@ -127,6 +129,7 @@ export function setupIssues(rows) {
 export function rowSummary(row) {
   const own = row.reasons.filter((r) => r.tone !== 'setup' && r.tone !== 'ok');
   if (row.verdict === 'pending') return own[0] ? `Not analysed: ${own[0].text}.` : 'Not analysed yet.';
+  if (row.verdict === 'closed') return 'Market closed. No buy or sell lean until it reopens.';
   if (row.verdict === 'error') return 'Analysis failed this cycle. This is a fault, not a wait.';
   if (row.verdict === 'signal') return row.side ? `${row.side === 'BUY' ? 'Buy' : 'Sell'} setup cleared every check.` : 'Cleared every check.';
   if (row.verdict === 'live') return 'A signal for this market is already live.';
@@ -143,7 +146,8 @@ export function rowSummary(row) {
 
 export function headline(rows) {
   const live = rows.filter((r) => r.verdict === 'signal');
-  const analysed = rows.filter((r) => r.verdict !== 'pending' && r.verdict !== 'error');
+  const analysed = rows.filter((r) => !['pending', 'error', 'closed'].includes(r.verdict));
+  if (!analysed.length && !live.length && rows.some((r) => r.verdict === 'closed')) return 'Markets are closed.';
   if (!analysed.length && !live.length) return 'The engine is warming up. Verdicts appear after the first analysis cycle.';
   if (live.length) {
     const names = live.map((r) => `${r.label}${r.side ? ` ${r.side.toLowerCase()}` : ''}`).join(', ');

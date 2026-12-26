@@ -72,6 +72,7 @@ from intel.service import IntelService
 from orchestrator.engine import Orchestrator
 from scanner.service import ChartScanner
 from services.auth import AuthBackendUnavailable, timing_safe_eq
+from services.market_hours import is_open
 
 log = logging.getLogger("omnicee.api.server")
 
@@ -497,7 +498,18 @@ async def verdicts(request: Request) -> dict[str, Any]:
     engine = _engine(request)
     if engine is None:
         return {"ok": False, "verdicts": {}, "reason": "DISABLE_ENGINE=1"}
-    return {"ok": True, "verdicts": dict(engine.verdicts)}
+    now = int(time.time() * 1000)
+    return {"ok": True, "verdicts": {s: _as_closed(s, v) if is_open(s, now) is False else v
+                                     for s, v in dict(engine.verdicts).items()}}
+
+
+def _as_closed(symbol: str, verdict: dict[str, Any]) -> dict[str, Any]:
+    """A shut market has no buy or sell lean, whatever the last prices suggested. A signal that
+    is already live stays visible: that trade is still open. The engine's copy is not changed."""
+    if verdict.get("status") in ("SIGNAL", "LIVE"):
+        return verdict
+    return {**verdict, "status": "CLOSED", "lean": "NEUTRAL", "leanStrength": "none", "score": None,
+            "scoreGap": None, "agreement": None, "missing": [], "headline": f"{symbol} market is closed."}
 
 
 @router.get("/stats")

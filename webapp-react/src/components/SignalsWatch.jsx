@@ -3,8 +3,8 @@ import './signals-watch.css';
 import { isClose, leanOf, LEAN_TEXT } from '../lib/explain.js';
 
 const EVERY_MS = 10000;
-const ORDER = { ERROR: 0, SIGNAL: 1, LIVE: 2, WAIT: 3, NO_DATA: 4 };
-const STATUS = { SIGNAL: 'New signal', LIVE: 'Signal live', WAIT: 'Waiting', NO_DATA: 'No data', ERROR: 'Fault' };
+const ORDER = { CLOSED: 8, ERROR: 0, SIGNAL: 1, LIVE: 2, WAIT: 3, NO_DATA: 4 };
+const STATUS = { CLOSED: 'Market closed', SIGNAL: 'New signal', LIVE: 'Signal live', WAIT: 'Waiting', NO_DATA: 'No data', ERROR: 'Fault' };
 
 const clock = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -58,7 +58,7 @@ export default function SignalsWatch({ fetcher, symbols, labelOf, enabled = true
         {rows.map((v) => {
           const hasScore = v.score != null && v.scoreNeeded > 0;
           const near = v.status === 'WAIT' && hasScore && isClose(v.score, v.scoreNeeded);
-          const lean = leanOf(v.lean);
+          const lean = v.status === 'CLOSED' ? null : leanOf(v.lean);
           return (
             <li key={v.symbol}>
               <button type="button" className={`sw-card sw-${v.status}${near ? ' sw-near' : ''}`} onClick={() => onOpenChart?.(v.symbol)}>

@@ -11,6 +11,7 @@ const VERDICT_TEXT = {
   error: 'Fault',
   waiting: 'Waiting',
   pending: 'Not analysed',
+  closed: 'Market closed',
 };
 
 function Track({ row }) {
