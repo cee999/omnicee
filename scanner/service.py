@@ -16,6 +16,7 @@ from typing import Any
 
 from feeds.base import TF_MS, FeedStats
 from feeds.quote_guard import MAX_TICK_AGE_MS, REFERENCE_SOURCES
+from services.market_hours import is_open
 
 from .core import (
     HORIZON,
@@ -316,9 +317,15 @@ class ChartScanner:
         if memo and now - memo[0] < 30_000:             # one calculation serves every user
             return memo[1]
         verdicts, events = self._context()
-        rows = (symbol_outlook(s, list(self.fm.store.get(s, "D1")), list(self.fm.store.get(s, "H1")),
-                               self.reads.get(s, {}), verdicts.get(s), events, now) for s in self.symbols)
-        out = [r for r in rows if r]
+        out = []
+        for s in self.symbols:
+            hours = list(self.fm.store.get(s, "H1"))
+            # no price, no plan: a stale or reference quote must never drive the triggers
+            usable = bool(hours) and (is_open(s, now) is False or self._quotable(s, now))
+            row = symbol_outlook(s, list(self.fm.store.get(s, "D1")), hours, self.reads.get(s, {}),
+                                 verdicts.get(s), events, now, self._price(s, hours) if usable else None)
+            if row:
+                out.append(row)
         self._outlook = (now, out) if out else None
         return out
 

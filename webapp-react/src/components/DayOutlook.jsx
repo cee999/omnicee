@@ -30,13 +30,25 @@ export default function DayOutlook({ fetcher, labelOf, fmtPrice }) {
           <div className="sc-chips" style={{ margin: '10px 0' }}>
             {rows.map((r) => <button key={r.symbol} type="button" className={r.symbol === m.symbol ? 'on' : ''} onClick={() => setSymbol(r.symbol)}>{labelOf(r.symbol)}</button>)}
           </div>
-          <p><b className={m.bias === 'UP' ? 'sc-pos' : m.bias === 'DOWN' ? 'sc-neg' : ''}>{m.summary}</b></p>
-          {m.record.calls > 0 && <p className="sc-fine">Checked on past days: right {Math.round(m.record.hitRate * 100)} times out of 100.</p>}
+          <p><b className={m.bias === 'UP' ? 'sc-pos' : m.bias === 'DOWN' ? 'sc-neg' : ''}>{m.headline}</b></p>
+          <p className="sc-fine">Confidence: <b>{m.confidence}</b>. App signal: <b>{m.signal || 'none yet'}</b>.</p>
+          {m.plan ? (
+            <>
+              <p className="sc-fine">{m.market === 'closed' ? 'Last price' : 'Price now'}: <b>{price(m.price)}</b></p>
+              <p><b>What to watch</b></p>
+              <ul className="sc-recent">
+                {m.plan.upTrigger != null && <li><b className="sc-pos">▲ Above {price(m.plan.upTrigger)}</b>{m.plan.upTarget != null ? `: next level is ${price(m.plan.upTarget)}` : ': no further level mapped'}</li>}
+                {m.plan.downTrigger != null && <li><b className="sc-neg">▼ Below {price(m.plan.downTrigger)}</b>{m.plan.downTarget != null ? `: next level is ${price(m.plan.downTarget)}` : ': no further level mapped'}</li>}
+                {m.plan.upTrigger != null && m.plan.downTrigger != null && <li>Between {price(m.plan.downTrigger)} and {price(m.plan.upTrigger)}: no clear move yet</li>}
+              </ul>
+            </>
+          ) : <p className="sc-fine sc-neg">The live price is not reliable right now, so no price plan is shown.</p>}
+          {m.odds && <p className="sc-fine">On {m.odds.days} past days like this, price went above the previous day’s high {Math.round(m.odds.aboveHigh * 100)} times in 100, and below its low {Math.round(m.odds.belowLow * 100)} times in 100.</p>}
+          {m.bias !== 'NO CLEAR DIRECTION' && m.record.calls > 0 && <p className="sc-fine">When this view picked a side before, the day closed that way {Math.round(m.record.hitRate * 100)} times in 100.</p>}
+          {m.busiest && <p className="sc-fine">Biggest moves usually come in {m.busiest.name} hours ({m.busiest.utc} GMT).</p>}
           {m.cautions.map((c) => <p key={c} className="sc-fine sc-neg">{c}</p>)}
-          <p className="sc-fine">Price may stop rising near <b>{price(m.levels.r1)}</b> and stop falling near <b>{price(m.levels.s1)}</b>.</p>
-          <p className="sc-fine">App signal right now: <b>{m.signal || 'none, so wait'}</b>.</p>
           <div>
-            <p className="sc-fine">Yesterday’s lowest and highest: {price(m.levels.yesterdayLow)} and {price(m.levels.yesterdayHigh)}.</p>
+            <p className="sc-fine">Previous trading day’s low and high: {price(m.levels.yesterdayLow)} and {price(m.levels.yesterdayHigh)}.</p>
             <p className="sc-fine">A normal day moves about {price(m.typicalDayRange)}.{m.rangeUsed != null ? ` Today has used ${pc(m.rangeUsed)} of that.` : ''}</p>
             <ul className="sc-recent">
               {m.sessions.filter((x) => x.days).map((x) => <li key={x.name}><b>{x.name} hours</b> ({x.utc} GMT): usually moves {price(x.typicalRange)}</li>)}

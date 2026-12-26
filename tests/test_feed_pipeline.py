@@ -46,7 +46,8 @@ def feed(fm, *ticks):
 
 
 # ----------------------------------------------------------------- candles
-def test_reference_rate_does_not_pollute_the_live_price_or_candles(fm):
+def test_reference_rate_does_not_pollute_the_live_price_or_candles(fm, monkeypatch):
+    monkeypatch.setattr("feeds.manager.is_open", lambda *_: True)   # not dependent on the weekday
     feed(fm, ("EURUSD", 1.1000, "deriv"))
     age_incumbent(fm, "EURUSD", 30_000)
     feed(fm, ("EURUSD", 1.0990, "frankfurter"))
@@ -56,7 +57,8 @@ def test_reference_rate_does_not_pollute_the_live_price_or_candles(fm):
     assert fm.guard.snapshot()["byReason"] == {"reference_fallback": 1}
 
 
-def test_a_different_instrument_from_a_secondary_source_never_enters_a_candle(fm):
+def test_a_different_instrument_from_a_secondary_source_never_enters_a_candle(fm, monkeypatch):
+    monkeypatch.setattr("feeds.manager.is_open", lambda *_: True)   # not dependent on the weekday
     # e.g. an ETF quoted under the crude-oil symbol, or a bad print.
     feed(fm, ("USOIL", 70.0, "tradingview"))
     age_incumbent(fm, "USOIL", 30_000)
