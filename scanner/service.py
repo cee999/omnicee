@@ -112,6 +112,8 @@ class ChartScanner:
 
     def _quotable(self, symbol: str, now_ms: int) -> bool:
         """May levels be shown? Not on a last-close placeholder, a daily rate or an old quote."""
+        if is_open(symbol, now_ms) is False:
+            return False            # a shut market gives no setups, however fresh a repeated quote looks
         lp = self.fm.store.last_prices.get(symbol)
         if not lp:
             return True

@@ -17,7 +17,8 @@ def test_gold_history_uses_spot_provider_only_with_a_key():
     assert [name for name, _ in keyed._providers("XAUUSD", "H1", thin=False)] == ["twelvedata"]
 
 
-def test_no_levels_without_a_current_live_price():
+def test_no_levels_without_a_current_live_price(monkeypatch):
+    monkeypatch.setattr("scanner.service.is_open", lambda *_: True)   # not dependent on the weekday
     now = int(time.time() * 1000)
     sc = ChartScanner(None, ["XAUUSD"], ["H1"], emit=None)
     for row, ok in [({"source": "tradingview", "atMs": now}, True),

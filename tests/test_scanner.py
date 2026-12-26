@@ -152,7 +152,8 @@ class _FM:
         self.store = _Store(series)
 
 
-def test_service_publishes_ranked_opportunities_with_evidence():
+def test_service_publishes_ranked_opportunities_with_evidence(monkeypatch):
+    monkeypatch.setattr("scanner.service.is_open", lambda *_: True)   # not dependent on the weekday
     series = {("XAUUSD", "H1"): walk(500, seed=21, drift=0.001), ("XAUUSD", "H4"): walk(500, seed=22, drift=0.001)}
     # make the newest H1 bar a decisive breakout so something is live
     rows = series[("XAUUSD", "H1")]
