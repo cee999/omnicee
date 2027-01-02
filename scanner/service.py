@@ -228,6 +228,10 @@ class ChartScanner:
     def _resolve(self, call: dict[str, Any], now_ms: int) -> dict[str, Any] | None:
         """Walk the candles after the signal bar; first of stop / target / timeout decides."""
         rows = self.fm.store.get(call["symbol"], call["timeframe"])
+        # No signal candle in the store means the path after it is unknown (restart gap): do not guess.
+        if not any(r["time"] == call["triggeredAt"] for r in rows):
+            return None
+        tf_ms = TF_MS[call["timeframe"]]
         d = 1 if call["direction"] == "BUY" else -1
         bars = [r for r in rows if r["time"] > call["triggeredAt"]]
         for k, r in enumerate(bars, start=1):
@@ -235,7 +239,7 @@ class ChartScanner:
                 return {"outcome": "loss", "r": -1.0, "bars": k}
             if (r["high"] >= call["target1"]) if d == 1 else (r["low"] <= call["target1"]):
                 return {"outcome": "win", "r": RR_T1, "bars": k}
-            if k >= HORIZON:
+            if k >= HORIZON and r["time"] + tf_ms <= now_ms:       # mark to market at the CLOSE
                 sd = abs(call["entry"] - call["stop"])
                 r_mtm = max(-1.0, min(RR_T1, d * (r["close"] - call["entry"]) / sd)) if sd else 0.0
                 return {"outcome": "timeout", "r": round(r_mtm, 3), "bars": k}
@@ -243,12 +247,19 @@ class ChartScanner:
 
     def _track(self, opps: list[dict[str, Any]], now_ms: int) -> list[dict[str, Any]]:
         for o in opps:
-            if o["confirmed"] and o["id"] not in self._open and o["id"] not in self._closed_ids:
+            # Score only what a user could have taken: seen on time and not already run away. Scoring a
+            # setup first seen bars later would count just the ones that had survived until then.
+            takeable = o.get("ageBars", 0) <= 1 and not ("price" in o and self._late(o))
+            if takeable and o["confirmed"] and o["id"] not in self._open and o["id"] not in self._closed_ids:
                 self._open[o["id"]] = {k: o[k] for k in ("id", "symbol", "timeframe", "setup", "setupLabel", "direction",
                                                           "grade", "quality", "entry", "stop", "target1", "triggeredAt")} | {"firstSeen": now_ms}
         fresh: list[dict[str, Any]] = []
         for cid, call in list(self._open.items()):
             res = self._resolve(call, now_ms)
+            rows = self.fm.store.get(call["symbol"], call["timeframe"])
+            if res is None and rows and rows[0]["time"] > call["triggeredAt"] and len(rows) >= MIN_BARS:
+                del self._open[cid]          # the signal candle has rolled out of history: unverifiable
+                continue
             if res is None:
                 continue
             done = {**call, **res, "closedAt": now_ms}
@@ -393,7 +404,7 @@ class ChartScanner:
         opps.sort(key=lambda o: (-o["quality"], o["ageBars"]))
         # Track everything detected (expired or not) so the track record stays unbiased,
         # then publish only what is still fresh enough to look at.
-        fresh = self._track(opps[:80], now_ms)
+        fresh = self._track(opps, now_ms)
         live = self._stamp(opps, now_ms)
         self.expired = len(opps) - len(live)
         on_time = [o for o in live if not self._late(o)]

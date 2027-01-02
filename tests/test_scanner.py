@@ -305,7 +305,7 @@ def test_track_record_resolves_win_loss_and_timeout_correctly():
     flat = [_bar(0, 99, 101)] + [_bar(k, 99.5, 101, close=101.0) for k in range(1, 26)]
     sc3, _ = _scanner({("XAUUSD", "H1"): flat})
     sc3._open["b"] = _call("b")
-    t = sc3._track([], 0)[0]
+    t = sc3._track([], T0 + 30 * H)[0]                 # after the 24th candle has closed
     assert t["outcome"] == "timeout" and t["bars"] == 24 and abs(t["r"] - 0.5) < 1e-9
 
 
